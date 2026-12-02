@@ -39,8 +39,8 @@ export default function LoginPage() {
         <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-brand-400 rounded-full mix-blend-multiply filter blur-3xl opacity-50 animate-blob animation-delay-2000"></div>
         
         <div className="relative z-10 text-white max-w-lg">
-          <div className="w-16 h-16 bg-white/10 rounded-2xl flex items-center justify-center backdrop-blur-md mb-8 border border-white/20">
-            <span className="text-3xl font-bold bg-gradient-to-br from-white to-white/70 bg-clip-text text-transparent">L</span>
+          <div className="mb-8">
+            <img src="/logo-horizontal-white.svg" alt="LesKita" className="h-12 w-auto" />
           </div>
           <h1 className="text-4xl lg:text-5xl font-bold leading-tight mb-6">
             Kelola lembaga les Anda dengan lebih <span className="text-brand-300">profesional.</span>
@@ -70,10 +70,7 @@ export default function LoginPage() {
           
           {/* Mobile Logo */}
           <div className="md:hidden flex items-center gap-3 mb-8">
-            <div className="w-10 h-10 bg-brand-600 rounded-xl flex items-center justify-center shadow-lg shadow-brand-500/30">
-              <span className="text-lg font-bold text-white">L</span>
-            </div>
-            <span className="text-xl font-bold text-slate-900">LesKita</span>
+            <img src="/logo-horizontal.svg" alt="LesKita" className="h-9 w-auto" />
           </div>
 
           <div className="mb-10 text-center md:text-left">

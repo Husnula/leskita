@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
+import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 const inputDisabledClass = "w-full px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm text-slate-500 cursor-not-allowed font-medium";
 const areaClass = inputClass + " min-h-[90px]";
@@ -12,6 +13,7 @@ const tabs: { id: Tab; icon: string; label: string }[] = [
   { id: "billing", icon: "ti-credit-card", label: "Paket Langganan" },
 ];
 export default function SettingsPage() {
+  const { toast } = useFeedback();
   const [activeTab, setActiveTab] = useState<Tab>("profile");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -43,8 +45,8 @@ export default function SettingsPage() {
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 800 * 1024) return alert("Maksimal 800KB.");
-    if (!["image/jpeg","image/png","image/gif","image/webp"].includes(file.type)) return alert("Format harus JPG/PNG/GIF/WEBP.");
+    if (file.size > 800 * 1024) return toast("Maksimal 800KB.", "error");
+    if (!["image/jpeg","image/png","image/gif","image/webp"].includes(file.type)) return toast("Format harus JPG/PNG/GIF/WEBP.", "error");
     setUploading(true);
     try {
       const ext = file.name.split(".").pop() || "jpg";
@@ -56,8 +58,8 @@ export default function SettingsPage() {
       const { error: updErr } = await supabase.from('profiles').update({ avatar_url: avatarUrl } as never).eq('id', userId);
       if (updErr) throw updErr;
       setProfileData(prev => ({ ...prev, avatar_url: avatarUrl }));
-      alert("Foto profil diperbarui!");
-    } catch (err: unknown) { alert("Gagal upload: " + (err as Error).message); } finally { setUploading(false); }
+      toast("Foto profil diperbarui!", "success");
+    } catch (err: unknown) { toast("Gagal upload: " + (err as Error).message, "error"); } finally { setUploading(false); }
   };
   const saveSettings = async () => {
     setSaving(true);
@@ -65,12 +67,12 @@ export default function SettingsPage() {
       if (activeTab === "profile") {
         const { error } = await supabase.from('profiles').update({ name: profileData.name } as never).eq('id', userId);
         if (error) throw error;
-        alert("Profil diperbarui!");
+        toast("Profil diperbarui!", "success");
       }
       if (activeTab === "workspace" && tenantId) {
         const { error } = await supabase.from('tenants').update({ workspace_name: tenantData.workspace_name } as never).eq('id', tenantId);
         if (error) throw error;
-        alert("Workspace diperbarui!");
+        toast("Workspace diperbarui!", "success");
       }
       if (activeTab === "payment" && tenantId) {
         const payload = { tenant_id: tenantId, teacher_name: profileData.name || "Guru", workspace_name: tenantData.workspace_name || "Workspace", phone: settingsData.phone || null, payment_instructions: settingsData.payment_instructions || null, default_fee_amount: settingsData.default_fee_amount ? Number(settingsData.default_fee_amount) : null, default_due_day: Number(settingsData.default_due_day) || 10, whatsapp_template: settingsData.whatsapp_template || null };
@@ -82,9 +84,9 @@ export default function SettingsPage() {
           const { error } = await supabase.from('teacher_settings').insert(payload as never);
           if (error) throw error;
         }
-        alert("Pengaturan pembayaran & WA disimpan!");
+        toast("Pengaturan pembayaran & WA disimpan!", "success");
       }
-    } catch (err: unknown) { alert("Gagal: " + (err as Error).message); } finally { setSaving(false); }
+    } catch (err: unknown) { toast("Gagal: " + (err as Error).message, "error"); } finally { setSaving(false); }
   };
   if (loading) return <div className="flex h-[400px] flex-col items-center justify-center gap-3"><i className="ti ti-loader-2 text-4xl animate-spin text-brand-500" /><p className="text-sm text-slate-500">Memuat...</p></div>;
   return (

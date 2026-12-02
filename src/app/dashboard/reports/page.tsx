@@ -2,11 +2,13 @@
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
+import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none";
 const areaClass = inputClass + " min-h-[80px] resize-y";
 type ReportRow = { id: string; material: string; progress: string; homework: string | null; score: number | null; teacher_note: string | null; published_at: string | null; created_at: string | null; students: { name: string } | null; sessions: { start_at: string; subject: string } | null };
 type SessionOpt = { id: string; student_id: string | null; subject: string; start_at: string; students: { name: string } | null };
 export default function ReportsPage() {
+  const { toast, confirm } = useFeedback();
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [sessions, setSessions] = useState<SessionOpt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,9 +39,9 @@ export default function ReportsPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantId) return;
-    if (!form.session_id || !form.material.trim() || !form.progress.trim()) return alert("Sesi, materi, dan progres wajib diisi.");
+    if (!form.session_id || !form.material.trim() || !form.progress.trim()) return toast("Sesi, materi, dan progres wajib diisi.", "error");
     const sess = sessions.find(s => s.id === form.session_id);
-    if (!sess?.student_id) return alert("Sesi tanpa siswa.");
+    if (!sess?.student_id) return toast("Sesi tanpa siswa.", "error");
     try {
       const payload = { tenant_id: tenantId, session_id: form.session_id, student_id: sess.student_id, material: form.material, progress: form.progress, homework: form.homework || null, score: form.score ? Number(form.score) : null, teacher_note: form.teacher_note || null, published_at: form.published ? new Date().toISOString() : null } as never;
       if (editingId) {
@@ -50,17 +52,19 @@ export default function ReportsPage() {
         if (error) throw error;
       }
       setIsOpen(false); fetchData();
-    } catch (err: unknown) { alert((err as Error).message); }
+      toast("Laporan disimpan.", "success");
+    } catch (err: unknown) { toast((err as Error).message, "error"); }
   };
   const handleDelete = async (id: string) => {
-    if (!confirm("Hapus laporan?")) return;
+    if (!(await confirm("Hapus laporan?"))) return;
     const { error } = await supabase.from('reports').delete().eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setReports(p=>p.filter(r=>r.id!==id));
+    toast("Laporan dihapus.", "success");
   };
   const togglePublish = async (r: ReportRow) => {
     const { error } = await supabase.from('reports').update({ published_at: r.published_at ? null : new Date().toISOString() } as never).eq('id', r.id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setReports(prev=>prev.map(x=>x.id===r.id?{...x,published_at: x.published_at?null:new Date().toISOString()}:x));
   };
   return (

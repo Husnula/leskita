@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { useDebounce } from "@/lib/useDebounce";
 import { logger } from "@/lib/logger";
+import { useFeedback } from "@/components/UiFeedback";
 type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; status: string; created_at: string | null; };
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
@@ -12,6 +13,7 @@ function FormField({ label, required, children }: { label: string; required?: bo
 const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 const isPhone = (v: string) => !v || /^08\d{7,13}$/.test(v.replace(/[^0-9]/g,""));
 export default function StudentsPage() {
+  const { toast, confirm } = useFeedback();
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearch = useDebounce(searchTerm, 400);
   const [statusFilter, setStatusFilter] = useState("all");
@@ -69,30 +71,32 @@ export default function StudentsPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const err = validate();
-    if (err) return alert(err);
-    if (!tenantId) return alert("Tenant tidak ditemukan.");
+    if (err) return toast(err, "error");
+    if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
     setIsSubmitting(true);
     try {
       if (editingId) {
-        const { error } = await supabase.from('students').update({ name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email, phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount) } as never).eq('id', editingId);
+        const { error } = await supabase.from('students').update({ name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount) } as never).eq('id', editingId);
         if (error) throw error;
       } else {
-        const { error } = await supabase.from('students').insert({ tenant_id: tenantId, name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email, phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), status: 'ACTIVE' } as never);
+        const { error } = await supabase.from('students').insert({ tenant_id: tenantId, name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), status: 'ACTIVE' } as never);
         if (error) throw error;
       }
       setIsModalOpen(false); resetForm(); fetchData();
-    } catch (error: unknown) { logger.error("save student", error); alert("Gagal menyimpan: " + (error as Error).message); } finally { setIsSubmitting(false); }
+      toast("Data siswa disimpan.", "success");
+    } catch (error: unknown) { logger.error("save student", error); toast("Gagal menyimpan: " + (error as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const handleDelete = async (id: string) => {
-    if (!confirm("Hapus siswa ini?")) return;
+    if (!(await confirm("Hapus siswa ini?"))) return;
     const { error } = await supabase.from('students').delete().eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
+    toast("Siswa dihapus.", "success");
     fetchData();
   };
   const toggleStatus = async (s: Student) => {
     const next = s.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     const { error } = await supabase.from('students').update({ status: next } as never).eq('id', s.id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     fetchData();
   };
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));

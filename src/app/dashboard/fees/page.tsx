@@ -9,12 +9,14 @@ import { pdf } from '@react-pdf/renderer';
 import { InvoiceDocument } from "@/components/InvoiceDocument";
 import { formatRupiah, generateInvoiceNo } from "@/lib/format";
 import { buildFeeWaMessage, buildWaLink } from "@/lib/whatsapp";
+import { useFeedback } from "@/components/UiFeedback";
 dayjs.locale('id');
 const PAGE_SIZE = 10;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 type FeeRow = { id: string; invoice_no: string | null; period: string; amount: number; status: string; due_date: string; created_at: string | null; description: string; students: { name: string; parent_phone: string | null } | null };
 type StudentOpt = { id: string; name: string; fee_amount: number };
 export default function FeesPage() {
+  const { toast, confirm } = useFeedback();
   const [fees, setFees] = useState<FeeRow[]>([]);
   const [students, setStudents] = useState<StudentOpt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -71,19 +73,21 @@ export default function FeesPage() {
   };
   const handleCreateFee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tenantId) return alert("Tenant tidak ditemukan.");
-    if (!formData.student_id) return alert("Pilih siswa.");
+    if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
+    if (!formData.student_id) return toast("Pilih siswa.", "error");
     setIsSubmitting(true);
     try {
       const invoiceNo = generateInvoiceNo();
       const { error } = await supabase.from('fees').insert({ tenant_id: tenantId, student_id: formData.student_id, period: formData.period, description: formData.description, amount: Number(formData.amount), due_date: formData.due_date, status: 'UNPAID', invoice_no: invoiceNo } as never);
       if (error) throw error;
       setIsModalOpen(false); fetchData();
-    } catch (err: unknown) { logger.error("create fee", err); alert("Gagal: " + (err as Error).message); } finally { setIsSubmitting(false); }
+      toast("Tagihan dibuat.", "success");
+    } catch (err: unknown) { logger.error("create fee", err); toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const markAsPaid = async (id: string) => {
     const { error } = await supabase.from('fees').update({ status: 'PAID', paid_at: new Date().toISOString() } as never).eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
+    toast("Tagihan ditandai lunas.", "success");
     fetchData();
   };
   const downloadPDF = async (fee: FeeRow) => {
@@ -91,26 +95,26 @@ export default function FeesPage() {
       const blob = await pdf(<InvoiceDocument type={fee.status === 'PAID' ? 'RECEIPT' : 'INVOICE'} invoiceNumber={fee.invoice_no ?? "-"} date={dayjs(fee.created_at ?? undefined).format('DD MMMM YYYY')} studentName={fee.students?.name ?? "-"} parentName="Orang Tua / Wali Siswa" period={fee.period} amount={fee.amount} description={fee.description} paymentInstructions={paymentInstructions} />).toBlob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = `${fee.invoice_no ?? fee.id}.pdf`; a.click(); URL.revokeObjectURL(url);
-    } catch { alert("Gagal PDF."); }
+    } catch { toast("Gagal membuat PDF.", "error"); }
   };
   const buildWaMessage = (fee: FeeRow) => buildFeeWaMessage(fee, { whatsapp_template: waTemplate, payment_instructions: paymentInstructions });
   const generateAutoFees = async () => {
-    if (!tenantId) return alert("Tenant tidak ditemukan.");
-    if (!confirm("Buat tagihan otomatis untuk semua siswa aktif bulan ini yang belum punya tagihan?")) return;
+    if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
+    if (!(await confirm({ title: "Auto-Generate Tagihan", message: "Buat tagihan otomatis untuk semua siswa aktif bulan ini yang belum punya tagihan?", confirmLabel: "Ya, Buat Tagihan", danger: false }))) return;
     setIsSubmitting(true);
     try {
       const currentPeriod = dayjs().format("YYYY-MM");
       const { data: activeStudents } = await supabase.from('students').select('*').eq('tenant_id', tenantId).eq('status', 'ACTIVE') as { data: { id: string; fee_amount: number }[] | null };
-      if (!activeStudents?.length) return alert("Tidak ada siswa aktif.");
+      if (!activeStudents?.length) return toast("Tidak ada siswa aktif.", "info");
       const { data: existingFees } = await supabase.from('fees').select('student_id').eq('tenant_id', tenantId).eq('period', currentPeriod) as { data: { student_id: string }[] | null };
       const existingIds = new Set((existingFees ?? []).map(f => f.student_id));
       const toBill = activeStudents.filter(s => !existingIds.has(s.id));
-      if (toBill.length === 0) return alert("Semua sudah punya tagihan periode ini.");
+      if (toBill.length === 0) return toast("Semua sudah punya tagihan periode ini.", "info");
       const payload = toBill.map(s => ({ tenant_id: tenantId, student_id: s.id, period: currentPeriod, description: "Tagihan Les Bulanan (Otomatis)", amount: s.fee_amount || 0, due_date: dayjs().add(10, 'day').format("YYYY-MM-DD"), status: 'UNPAID', invoice_no: generateInvoiceNo() }));
       const { error } = await supabase.from('fees').insert(payload as never);
       if (error) throw error;
-      alert(`Berhasil membuat ${payload.length} tagihan!`); fetchData();
-    } catch (err: unknown) { logger.error("auto fees", err); alert("Gagal: " + (err as Error).message); } finally { setIsSubmitting(false); }
+      toast(`Berhasil membuat ${payload.length} tagihan!`, "success"); fetchData();
+    } catch (err: unknown) { logger.error("auto fees", err); toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const isOverdue = (f: FeeRow) => f.status !== 'PAID' && dayjs(f.due_date).isBefore(dayjs(), 'day');
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));

@@ -18,7 +18,7 @@ export default function ParentPortal() {
     <div className="min-h-screen bg-surface flex flex-col items-center p-4 md:p-8">
       <div className="w-full max-w-3xl space-y-6">
         <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 md:p-8">
-          <div className="flex items-center gap-3 mb-6"><div className="w-10 h-10 bg-brand-500 rounded-xl flex items-center justify-center text-white font-bold">L</div><span className="text-xl font-bold text-slate-900">LesKita</span><span className="ml-auto text-xs font-bold px-2.5 py-1 rounded-full bg-brand-50 text-brand-700">Parent Portal</span></div>
+          <div className="flex items-center gap-3 mb-6"><img src="/logo-horizontal.svg" alt="LesKita" className="h-9 w-auto" /><span className="ml-auto text-xs font-bold px-2.5 py-1 rounded-full bg-brand-50 text-brand-700">Parent Portal</span></div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Cek tagihan & laporan anak</h1>
           <p className="text-sm text-slate-500 mt-1">Masukkan email wali yang terdaftar di data siswa.</p>
           <form onSubmit={handleLookup} className="mt-6 flex flex-col sm:flex-row gap-3">

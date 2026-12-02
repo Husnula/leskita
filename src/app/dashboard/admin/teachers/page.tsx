@@ -2,12 +2,14 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { useFeedback } from "@/components/UiFeedback";
 
 // ─── Shared input style ───────────────────────────────────────────────────────
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function AdminTeachers() {
+  const { toast, confirm } = useFeedback();
   const [loading, setLoading] = useState(true);
   const [tenants, setTenants] = useState<any[]>([]);
 
@@ -77,14 +79,21 @@ export default function AdminTeachers() {
 
       if (error) throw error;
       setIsEditModalOpen(false);
+      toast("Workspace berhasil diperbarui.", "success");
       fetchTenants();
     } catch (error: any) {
-      alert("Gagal memperbarui tenant: " + error.message);
+      toast("Gagal memperbarui tenant: " + error.message, "error");
     }
   };
 
   const handleDeleteTenant = async (id: string, name: string) => {
-    if (!confirm(`PERINGATAN: Apakah Anda yakin ingin menghapus workspace "${name}" beserta seluruh data siswanya secara permanen?`)) return;
+    const ok = await confirm({
+      title: "Hapus Workspace Guru",
+      message: `Apakah Anda yakin ingin menghapus workspace "${name}" beserta seluruh data siswanya secara permanen?`,
+      confirmLabel: "Ya, Hapus Permanen",
+      danger: true,
+    });
+    if (!ok) return;
 
     setIsSubmitting(true);
     try {
@@ -100,10 +109,10 @@ export default function AdminTeachers() {
       });
       const result = await res.json();
       if (!res.ok || !result.success) throw new Error(result.message || "Gagal menghapus tenant.");
-      alert(result.message);
+      toast(result.message, "success");
       fetchTenants();
     } catch (error: any) {
-      alert("Gagal menghapus tenant: " + error.message);
+      toast("Gagal menghapus tenant: " + error.message, "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -135,12 +144,12 @@ export default function AdminTeachers() {
 
       if (!res.ok || !result.success) throw new Error(result.message || "Gagal menambah tenant.");
 
-      alert(result.message);
+      toast(result.message, "success");
       setIsAddModalOpen(false);
       setAddForm({ workspaceName: '', teacherName: '', email: '', password: '', planId: '', status: 'TRIAL' });
       fetchTenants();
     } catch (error: any) {
-      alert("Gagal menambah tenant: " + error.message);
+      toast("Gagal menambah tenant: " + error.message, "error");
     } finally {
       setIsSubmitting(false);
     }

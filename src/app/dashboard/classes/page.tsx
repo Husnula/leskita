@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
+import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none";
 type ClassRow = { id: string; name: string; class_type: string; subject: string; location: string | null; status: string; duration_minutes: number; default_fee_amount: number };
 export default function ClassesPage() {
+  const { toast, confirm } = useFeedback();
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [tenantId, setTenantId] = useState<string | null>(null);
@@ -24,22 +26,24 @@ export default function ClassesPage() {
   const openEdit = (c: ClassRow) => { setEditingId(c.id); setForm({ name: c.name, subject: c.subject, class_type: c.class_type, location: c.location ?? "", duration_minutes: c.duration_minutes, default_fee_amount: Number(c.default_fee_amount) }); setIsOpen(true); };
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.subject.trim()) return alert("Nama & mapel wajib.");
+    if (!form.name.trim() || !form.subject.trim()) return toast("Nama & mapel wajib.", "error");
     if (!tenantId) return;
     if (editingId) {
       const { error } = await supabase.from('classes').update({ name: form.name, subject: form.subject, class_type: form.class_type, location: form.location || null, duration_minutes: Number(form.duration_minutes), default_fee_amount: Number(form.default_fee_amount) } as never).eq('id', editingId);
-      if (error) return alert(error.message);
+      if (error) return toast(error.message, "error");
     } else {
       const { error } = await supabase.from('classes').insert({ tenant_id: tenantId, name: form.name, subject: form.subject, class_type: form.class_type, location: form.location || null, duration_minutes: Number(form.duration_minutes), default_fee_amount: Number(form.default_fee_amount) } as never);
-      if (error) return alert(error.message);
+      if (error) return toast(error.message, "error");
     }
     setIsOpen(false); fetchData();
+    toast("Kelas disimpan.", "success");
   };
   const handleDelete = async (id: string) => {
-    if (!confirm("Hapus kelas ini?")) return;
+    if (!(await confirm("Hapus kelas ini?"))) return;
     const { error } = await supabase.from('classes').delete().eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setClasses(p => p.filter(c => c.id !== id));
+    toast("Kelas dihapus.", "success");
   };
   return (
     <div className="space-y-6 animate-fade-in-up">

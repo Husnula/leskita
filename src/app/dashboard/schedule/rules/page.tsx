@@ -2,11 +2,13 @@
 import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
+import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 outline-none";
 const DAYS = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
 type Rule = { id: string; subject: string; day_of_week: number; start_time: string; duration_minutes: number; location: string | null; active: boolean; student_id: string | null; students: { name: string } | null };
 type StudentOpt = { id: string; name: string; subject: string | null };
 export default function ScheduleRulesPage() {
+  const { toast, confirm } = useFeedback();
   const [rules, setRules] = useState<Rule[]>([]);
   const [students, setStudents] = useState<StudentOpt[]>([]);
   const [tenantId, setTenantId] = useState<string | null>(null);
@@ -29,25 +31,27 @@ export default function ScheduleRulesPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantId) return;
-    if (!form.subject.trim()) return alert("Mapel wajib.");
+    if (!form.subject.trim()) return toast("Mapel wajib.", "error");
     const { error } = await supabase.from('schedule_rules').insert({ tenant_id: tenantId, student_id: form.student_id || null, subject: form.subject, day_of_week: Number(form.day_of_week), start_time: form.start_time, duration_minutes: Number(form.duration_minutes), location: form.location || null } as never);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setIsOpen(false); fetchAll();
+    toast("Rule jadwal ditambahkan.", "success");
   };
   const toggleActive = async (r: Rule) => {
     const { error } = await supabase.from('schedule_rules').update({ active: !r.active } as never).eq('id', r.id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setRules(prev=>prev.map(x=>x.id===r.id?{...x,active:!r.active}:x));
   };
   const handleDelete = async (id: string) => {
-    if (!confirm("Hapus rule?")) return;
+    if (!(await confirm("Hapus rule?"))) return;
     const { error } = await supabase.from('schedule_rules').delete().eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setRules(p=>p.filter(x=>x.id!==id));
+    toast("Rule dihapus.", "success");
   };
   const generateWeek = async () => {
     if (!tenantId) return;
-    if (rules.filter(r=>r.active).length===0) return alert("Tidak ada rule aktif.");
+    if (rules.filter(r=>r.active).length===0) return toast("Tidak ada rule aktif.", "info");
     setGenerating(true);
     try {
       const monday = dayjs().startOf('week').add(1,'day');
@@ -62,11 +66,11 @@ export default function ScheduleRulesPage() {
           payload.push({ tenant_id: tenantId, student_id: r.student_id, subject: r.subject, start_at: iso, duration_minutes: r.duration_minutes, location: r.location, status: 'SCHEDULED' });
         }
       }
-      if (payload.length===0) return alert("Tidak ada rule untuk minggu ini.");
+      if (payload.length===0) return toast("Tidak ada rule untuk minggu ini.", "info");
       const { error } = await supabase.from('sessions').insert(payload as never);
       if (error) throw error;
-      alert(`Berhasil generate ${payload.length} sesi minggu ini. Cek Jadwal.`);
-    } catch (err: unknown) { alert((err as Error).message); } finally { setGenerating(false); }
+      toast(`Berhasil generate ${payload.length} sesi minggu ini. Cek Jadwal.`, "success");
+    } catch (err: unknown) { toast((err as Error).message, "error"); } finally { setGenerating(false); }
   };
   return (
     <div className="space-y-6 animate-fade-in-up">

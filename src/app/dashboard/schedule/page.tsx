@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
 import 'dayjs/locale/id';
+import { useFeedback } from "@/components/UiFeedback";
 dayjs.locale('id');
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 function FormField({ label, required, children, span2 }: { label: string; required?: boolean; children: React.ReactNode; span2?: boolean }) {
@@ -11,6 +12,7 @@ function FormField({ label, required, children, span2 }: { label: string; requir
 type SessionRow = { id: string; start_at: string; duration_minutes: number; subject: string; location: string | null; status: string; student_id: string | null; students: { name: string } | null };
 type StudentOpt = { id: string; name: string; subject: string | null };
 export default function SchedulePage() {
+  const { toast, confirm } = useFeedback();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [students, setStudents] = useState<StudentOpt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,12 +70,12 @@ export default function SchedulePage() {
   };
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tenantId) return alert("Tenant tidak ditemukan.");
-    if (!formData.student_id) return alert("Pilih siswa.");
+    if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
+    if (!formData.student_id) return toast("Pilih siswa.", "error");
     const startDateTime = selectedDate.format('YYYY-MM-DD') + 'T' + formData.start_time + ':00';
     const newStart = new Date(startDateTime);
     const newEnd = new Date(newStart.getTime() + Number(formData.duration_minutes) * 60000);
-    if (hasOverlap(newStart, newEnd)) return alert("Jadwal bentrok dengan sesi lain di hari yang sama.");
+    if (hasOverlap(newStart, newEnd)) return toast("Jadwal bentrok dengan sesi lain di hari yang sama.", "error");
     setIsSubmitting(true);
     try {
       if (editingId) {
@@ -84,17 +86,19 @@ export default function SchedulePage() {
         if (error) throw error;
       }
       setIsModalOpen(false); setEditingId(null); fetchSessions();
-    } catch (err: unknown) { alert("Gagal: " + (err as Error).message); } finally { setIsSubmitting(false); }
+      toast("Jadwal sesi disimpan.", "success");
+    } catch (err: unknown) { toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const handleDelete = async (id: string) => {
-    if (!confirm("Hapus sesi ini?")) return;
+    if (!(await confirm("Hapus sesi ini?"))) return;
     const { error } = await supabase.from('sessions').delete().eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setSessions(prev => prev.filter(s => s.id !== id));
+    toast("Sesi dihapus.", "success");
   };
   const updateStatus = async (id: string, status: string) => {
     const { error } = await supabase.from('sessions').update({ status } as never).eq('id', id);
-    if (error) return alert(error.message);
+    if (error) return toast(error.message, "error");
     setSessions(prev => prev.map(s => s.id === id ? { ...s, status } : s));
   };
   const nextMonth = () => setCurrentDate(currentDate.add(1, 'month'));

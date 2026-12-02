@@ -41,7 +41,7 @@ async function requireAdmin(
 export async function POST(request: Request) {
   const supabaseAdmin = getAdminClient();
   if (!supabaseAdmin) {
-    return NextResponse.json({ success: false, message: "Supabase belum dikonfigurasi." }, { status: 500 });
+    return NextResponse.json({ success: false, message: "SUPABASE_SERVICE_ROLE_KEY belum diset di environment server." }, { status: 500 });
   }
 
   const auth = await requireAdmin(request, supabaseAdmin);
@@ -113,7 +113,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const supabaseAdmin = getAdminClient();
   if (!supabaseAdmin) {
-    return NextResponse.json({ success: false, message: "Supabase belum dikonfigurasi." }, { status: 500 });
+    return NextResponse.json({ success: false, message: "SUPABASE_SERVICE_ROLE_KEY belum diset di environment server." }, { status: 500 });
   }
 
   const auth = await requireAdmin(request, supabaseAdmin);
