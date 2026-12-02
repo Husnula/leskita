@@ -69,7 +69,7 @@ export default function LoginPage() {
         <div className="w-full max-w-md animate-fade-in-up">
           
           {/* Mobile Logo */}
-          <div className="md:hidden flex items-center gap-3 mb-8">
+          <div className="md:hidden flex items-center justify-center gap-3 mb-8">
             <img src="/logo-horizontal.svg" alt="LesKita" className="h-9 w-auto" />
           </div>
 
