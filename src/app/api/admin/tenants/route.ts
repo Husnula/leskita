@@ -1,0 +1,176 @@
+import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+
+export const runtime = "edge";
+
+function getAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+}
+
+type AdminClient = NonNullable<ReturnType<typeof getAdminClient>>;
+
+async function requireAdmin(
+  request: Request,
+  supabaseAdmin: AdminClient
+): Promise<{ error: NextResponse } | { user: { id: string } }> {
+  const authHeader = request.headers.get("authorization");
+  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!token) return { error: NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 }) };
+
+  const { data: { user }, error: userErr } = await supabaseAdmin.auth.getUser(token);
+  if (userErr || !user) {
+    return { error: NextResponse.json({ success: false, message: "Sesi tidak valid." }, { status: 401 }) };
+  }
+
+  const { data: profile } = await supabaseAdmin
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .maybeSingle() as { data: { role: string } | null };
+
+  if (profile?.role !== "ADMIN") {
+    return { error: NextResponse.json({ success: false, message: "Akses ditolak." }, { status: 403 }) };
+  }
+
+  return { user };
+}
+
+export async function POST(request: Request) {
+  const supabaseAdmin = getAdminClient();
+  if (!supabaseAdmin) {
+    return NextResponse.json({ success: false, message: "Supabase belum dikonfigurasi." }, { status: 500 });
+  }
+
+  const auth = await requireAdmin(request, supabaseAdmin);
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await request.json();
+    const { workspaceName, teacherName, email, planId, status, password } = body as {
+      workspaceName: string;
+      teacherName: string;
+      email: string;
+      planId: string | null;
+      status: string;
+      password?: string;
+    };
+
+    if (!workspaceName?.trim() || !teacherName?.trim() || !email?.trim()) {
+      return NextResponse.json({ success: false, message: "Nama guru, workspace, dan email wajib diisi." }, { status: 400 });
+    }
+
+    const authData = await supabaseAdmin.auth.admin.createUser({
+      email: email.trim().toLowerCase(),
+      password: password || "Password123!",
+      email_confirm: true,
+    });
+    if (authData.error) throw authData.error;
+
+    const userId = authData.data.user.id;
+
+    const { data: tenantData, error: tenantError } = await supabaseAdmin
+      .from("tenants")
+      .insert({
+        teacher_user_id: userId,
+        workspace_name: workspaceName.trim(),
+        status: status || "TRIAL",
+        plan_id: planId || null,
+      })
+      .select("id")
+      .single();
+
+    if (tenantError) {
+      await supabaseAdmin.auth.admin.deleteUser(userId);
+      throw tenantError;
+    }
+
+    const { error: profileError } = await supabaseAdmin.from("profiles").insert({
+      id: userId,
+      tenant_id: tenantData.id,
+      name: teacherName.trim(),
+      email: email.trim().toLowerCase(),
+      role: "TEACHER",
+    });
+
+    if (profileError) {
+      await supabaseAdmin.from("tenants").delete().eq("id", tenantData.id);
+      await supabaseAdmin.auth.admin.deleteUser(userId);
+      throw profileError;
+    }
+
+    return NextResponse.json({ success: true, message: "Guru berhasil ditambahkan!" });
+  } catch (error: unknown) {
+    return NextResponse.json(
+      { success: false, message: (error as Error).message || "Terjadi kesalahan sistem." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  const supabaseAdmin = getAdminClient();
+  if (!supabaseAdmin) {
+    return NextResponse.json({ success: false, message: "Supabase belum dikonfigurasi." }, { status: 500 });
+  }
+
+  const auth = await requireAdmin(request, supabaseAdmin);
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await request.json().catch(() => ({}));
+    const tenantId = (body as { tenantId?: string }).tenantId || new URL(request.url).searchParams.get("id");
+    if (!tenantId) {
+      return NextResponse.json({ success: false, message: "tenantId wajib diisi." }, { status: 400 });
+    }
+
+    const { data: tenant, error: fetchError } = await supabaseAdmin
+      .from("tenants")
+      .select("teacher_user_id")
+      .eq("id", tenantId)
+      .single();
+
+    if (fetchError || !tenant) {
+      return NextResponse.json({ success: false, message: "Tenant tidak ditemukan." }, { status: 404 });
+    }
+
+    // Hapus tabel anak sesuai urutan dependensi (tidak ada ON DELETE CASCADE)
+    const childTables = [
+      "audit_logs",
+      "class_members",
+      "attendance",
+      "reports",
+      "fees",
+      "schedule_rules",
+      "sessions",
+      "classes",
+      "students",
+      "teacher_settings",
+      "profiles",
+    ] as const;
+
+    for (const table of childTables) {
+      const { error } = await supabaseAdmin.from(table).delete().eq("tenant_id", tenantId);
+      if (error) throw new Error(`Gagal menghapus ${table}: ${error.message}`);
+    }
+
+    const { error: tenantDelError } = await supabaseAdmin.from("tenants").delete().eq("id", tenantId);
+    if (tenantDelError) throw tenantDelError;
+
+    if (tenant.teacher_user_id) {
+      const { error: deleteUserError } = await supabaseAdmin.auth.admin.deleteUser(tenant.teacher_user_id);
+      if (deleteUserError && !deleteUserError.message.toLowerCase().includes("not found")) {
+        throw deleteUserError;
+      }
+    }
+
+    return NextResponse.json({ success: true, message: "Workspace guru beserta seluruh datanya berhasil dihapus." });
+  } catch (error: unknown) {
+    return NextResponse.json(
+      { success: false, message: (error as Error).message || "Terjadi kesalahan saat menghapus tenant." },
+      { status: 500 }
+    );
+  }
+}

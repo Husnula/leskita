@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
-import { createTenantManual, deleteTenantManual } from "@/app/actions/admin";
 
 // ─── Shared input style ───────────────────────────────────────────────────────
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
@@ -89,8 +88,18 @@ export default function AdminTeachers() {
 
     setIsSubmitting(true);
     try {
-      const result = await deleteTenantManual(id);
-      if (!result.success) throw new Error(result.message);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
+      const res = await fetch("/api/admin/tenants", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ tenantId: id }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.message || "Gagal menghapus tenant.");
       alert(result.message);
       fetchTenants();
     } catch (error: any) {
@@ -105,16 +114,26 @@ export default function AdminTeachers() {
     setIsSubmitting(true);
 
     try {
-      const result = await createTenantManual({
-        workspaceName: addForm.workspaceName,
-        teacherName: addForm.teacherName,
-        email: addForm.email,
-        password: addForm.password || undefined,
-        planId: addForm.planId === '' ? null : addForm.planId,
-        status: addForm.status,
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
+      const res = await fetch("/api/admin/tenants", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          workspaceName: addForm.workspaceName,
+          teacherName: addForm.teacherName,
+          email: addForm.email,
+          password: addForm.password || undefined,
+          planId: addForm.planId === '' ? null : addForm.planId,
+          status: addForm.status,
+        }),
       });
+      const result = await res.json();
 
-      if (!result.success) throw new Error(result.message);
+      if (!res.ok || !result.success) throw new Error(result.message || "Gagal menambah tenant.");
 
       alert(result.message);
       setIsAddModalOpen(false);
