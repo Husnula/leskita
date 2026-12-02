@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import { formatRupiah } from "@/lib/format";
+import { WHATSAPP_URL } from "@/lib/constants";
 
 type StatCardProps = { label: string; value: string | number; trend?: string; trendPositive?: boolean; icon: string; iconBg: string; iconColor: string };
 function StatCard({ label, value, trend, trendPositive, icon, iconBg, iconColor }: StatCardProps) {
@@ -50,7 +51,7 @@ function ActionItem({ iconBg, iconColor, icon, title, description, actionLabel, 
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState({ activeStudents: 0, upcomingSessions: 0, pendingReports: 0, unpaidTotal: 0, overdueCount: 0, trialDaysLeft: null as number | null, tenantStatus: "" as string });
+  const [stats, setStats] = useState({ activeStudents: 0, upcomingSessions: 0, pendingReports: 0, unpaidTotal: 0, overdueCount: 0, trialDaysLeft: null as number | null, subDaysLeft: null as number | null, tenantStatus: "" as string });
   const [todaySessions, setTodaySessions] = useState<{ id: string; subject: string; start_at: string; studentName: string }[]>([]);
   const [user, setUser] = useState<{ email?: string; user_metadata?: Record<string, string> } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -65,8 +66,9 @@ export default function DashboardPage() {
       const { data: profile } = await supabase.from('profiles').select('tenant_id').eq('id', session.user.id).single() as { data: { tenant_id: string } | null };
       const tenantId = profile?.tenant_id;
       if (!tenantId) { setLoading(false); return; }
-      const { data: tenantRow } = await supabase.from('tenants').select('status, trial_end').eq('id', tenantId).single() as { data: { status: string; trial_end: string | null } | null };
+      const { data: tenantRow } = await supabase.from('tenants').select('status, trial_end, subscription_end').eq('id', tenantId).single() as { data: { status: string; trial_end: string | null; subscription_end: string | null } | null };
       const trialDaysLeft = tenantRow?.trial_end ? Math.ceil((new Date(tenantRow.trial_end).getTime() - Date.now()) / 86400000) : null;
+      const subDaysLeft = tenantRow?.subscription_end ? Math.ceil((new Date(tenantRow.subscription_end).getTime() - Date.now()) / 86400000) : null;
       const { count: activeStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'ACTIVE');
       const todayStart = new Date(); todayStart.setHours(0,0,0,0);
       const todayEnd = new Date(); todayEnd.setHours(23,59,59,999);
@@ -77,7 +79,7 @@ export default function DashboardPage() {
       const overdueCount = (unpaid as { due_date: string }[] | null)?.filter(r => r.due_date && new Date(r.due_date) < new Date(new Date().setHours(0,0,0,0))).length ?? 0;
       const { data: sessionsToday } = await supabase.from('sessions').select('id, subject, start_at, students(name)').eq('tenant_id', tenantId).gte('start_at', todayStart.toISOString()).lte('start_at', todayEnd.toISOString()).order('start_at').limit(5) as { data: Array<{ id: string; subject: string; start_at: string; students: { name: string } | null }> | null };
       if (!cancelled) {
-        setStats({ activeStudents: activeStudents ?? 0, upcomingSessions: upcomingSessions ?? 0, pendingReports: pendingReports ?? 0, unpaidTotal, overdueCount, trialDaysLeft, tenantStatus: tenantRow?.status ?? "" });
+        setStats({ activeStudents: activeStudents ?? 0, upcomingSessions: upcomingSessions ?? 0, pendingReports: pendingReports ?? 0, unpaidTotal, overdueCount, trialDaysLeft, subDaysLeft, tenantStatus: tenantRow?.status ?? "" });
         setTodaySessions((sessionsToday ?? []).map(s => ({ id: s.id, subject: s.subject, start_at: s.start_at, studentName: s.students?.name ?? '-' })));
         setLoading(false);
       }
@@ -93,6 +95,12 @@ export default function DashboardPage() {
         <div className={`rounded-2xl px-5 py-4 flex items-center justify-between gap-4 border ${stats.trialDaysLeft <= 3 ? 'bg-danger-50 border-danger-200 text-danger-700' : 'bg-warning-50 border-warning-200 text-warning-700'}`}>
           <div className="flex items-center gap-3"><i className={`ti ${stats.trialDaysLeft <= 0 ? 'ti-alert-triangle' : 'ti-clock-hour-4'} text-xl`} /><div><div className="text-sm font-bold">{stats.trialDaysLeft <= 0 ? 'Trial berakhir' : `Trial tersisa ${stats.trialDaysLeft} hari`}</div><div className="text-xs opacity-80">Hubungi admin untuk aktivasi. Cron suspend berjalan harian.</div></div></div>
           <Link href="/dashboard/settings" className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 whitespace-nowrap">Lihat Paket</Link>
+        </div>
+      )}
+      {stats.tenantStatus === 'ACTIVE' && stats.subDaysLeft !== null && stats.subDaysLeft <= 7 && (
+        <div className="rounded-2xl px-5 py-4 flex items-center justify-between gap-4 border bg-warning-50 border-warning-200 text-warning-700">
+          <div className="flex items-center gap-3"><i className="ti ti-clock-hour-4 text-xl" /><div><div className="text-sm font-bold">{stats.subDaysLeft <= 0 ? 'Langganan berakhir hari ini' : `Langganan tersisa ${stats.subDaysLeft} hari`}</div><div className="text-xs opacity-80">Perpanjang lewat WhatsApp agar akun tetap aktif tanpa mode baca saja.</div></div></div>
+          <a href={WHATSAPP_URL} className="px-4 py-2 bg-white border border-warning-200 rounded-xl text-xs font-bold text-slate-700 whitespace-nowrap">Perpanjang</a>
         </div>
       )}
       {stats.overdueCount > 0 && (

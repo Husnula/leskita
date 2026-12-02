@@ -10,9 +10,9 @@ export type Database = {
         Relationships: [];
       };
       tenants: {
-        Row: { id: string; teacher_user_id: string; workspace_name: string; status: string; plan_id: string | null; trial_end: string | null; created_at: string | null; updated_at: string | null };
-        Insert: { id?: string; teacher_user_id: string; workspace_name: string; status?: string; plan_id?: string | null; trial_end?: string | null; created_at?: string | null; updated_at?: string | null };
-        Update: { id?: string; teacher_user_id?: string; workspace_name?: string; status?: string; plan_id?: string | null; trial_end?: string | null; created_at?: string | null; updated_at?: string | null };
+        Row: { id: string; teacher_user_id: string; workspace_name: string; status: string; plan_id: string | null; trial_end: string | null; subscription_end: string | null; teacher_phone: string | null; extra_students: number; admin_note: string | null; created_at: string | null; updated_at: string | null };
+        Insert: { id?: string; teacher_user_id: string; workspace_name: string; status?: string; plan_id?: string | null; trial_end?: string | null; subscription_end?: string | null; teacher_phone?: string | null; extra_students?: number; admin_note?: string | null; created_at?: string | null; updated_at?: string | null };
+        Update: { id?: string; teacher_user_id?: string; workspace_name?: string; status?: string; plan_id?: string | null; trial_end?: string | null; subscription_end?: string | null; teacher_phone?: string | null; extra_students?: number; admin_note?: string | null; created_at?: string | null; updated_at?: string | null };
         Relationships: [{ foreignKeyName: "tenants_plan_id_fkey"; columns: ["plan_id"]; referencedRelation: "plans"; referencedColumns: ["id"] }];
       };
       profiles: {

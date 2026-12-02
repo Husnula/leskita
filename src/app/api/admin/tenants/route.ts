@@ -49,13 +49,30 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { workspaceName, teacherName, email, planId, status, password } = body as {
+    const {
+      workspaceName,
+      teacherName,
+      email,
+      planId,
+      status,
+      password,
+      teacherPhone,
+      durationMonths,
+      subscriptionEnd,
+      extraStudents,
+      adminNote,
+    } = body as {
       workspaceName: string;
       teacherName: string;
       email: string;
       planId: string | null;
       status: string;
       password?: string;
+      teacherPhone?: string;
+      durationMonths?: number;
+      subscriptionEnd?: string | null;
+      extraStudents?: number;
+      adminNote?: string;
     };
 
     if (!workspaceName?.trim() || !teacherName?.trim() || !email?.trim()) {
@@ -88,6 +105,13 @@ export async function POST(request: Request) {
       trialEnd = new Date(Date.now() + trialDays * 86400000).toISOString();
     }
 
+    let resolvedSubEnd: string | null = subscriptionEnd || null;
+    if (effectiveStatus === "ACTIVE" && !resolvedSubEnd && durationMonths && durationMonths > 0) {
+      const end = new Date();
+      end.setMonth(end.getMonth() + Number(durationMonths));
+      resolvedSubEnd = end.toISOString();
+    }
+
     const { data: tenantData, error: tenantError } = await supabaseAdmin
       .from("tenants")
       .insert({
@@ -96,6 +120,10 @@ export async function POST(request: Request) {
         status: effectiveStatus,
         plan_id: planId || null,
         trial_end: trialEnd,
+        subscription_end: resolvedSubEnd,
+        teacher_phone: teacherPhone?.trim() || null,
+        extra_students: Number(extraStudents) || 0,
+        admin_note: adminNote?.trim() || null,
       })
       .select("id")
       .single();

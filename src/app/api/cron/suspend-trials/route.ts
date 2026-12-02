@@ -17,8 +17,30 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Supabase not configured" }, { status: 500 });
   }
   const supabase = createClient(supabaseUrl, serviceKey);
-  const { data, error } = await supabase.from('tenants').update({ status: 'SUSPENDED' } as never).eq('status','TRIAL').lt('trial_end', new Date().toISOString()).select('id');
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ suspended: (data as { id: string }[] | null)?.length ?? 0, at: new Date().toISOString() });
+  const nowIso = new Date().toISOString();
+  const { data: trialData, error: trialErr } = await supabase
+    .from("tenants")
+    .update({ status: "SUSPENDED" } as never)
+    .eq("status", "TRIAL")
+    .lt("trial_end", nowIso)
+    .select("id");
+  if (trialErr) return NextResponse.json({ error: trialErr.message }, { status: 500 });
+
+  const { data: subData, error: subErr } = await supabase
+    .from("tenants")
+    .update({ status: "SUSPENDED" } as never)
+    .eq("status", "ACTIVE")
+    .lt("subscription_end", nowIso)
+    .select("id");
+  if (subErr) return NextResponse.json({ error: subErr.message }, { status: 500 });
+
+  const suspendedTrials = (trialData as { id: string }[] | null)?.length ?? 0;
+  const suspendedSubs = (subData as { id: string }[] | null)?.length ?? 0;
+  return NextResponse.json({
+    suspended: suspendedTrials + suspendedSubs,
+    suspendedTrials,
+    suspendedSubscriptions: suspendedSubs,
+    at: nowIso,
+  });
 }
 export async function POST(request: Request) { return GET(request); }
