@@ -160,6 +160,7 @@ export default function AdminTeachers() {
       updatePayload.subscription_end = endIso;
     }
 
+    setIsSubmitting(true);
     try {
       const { error } = await supabase
         .from("tenants")
@@ -172,6 +173,8 @@ export default function AdminTeachers() {
       fetchTenants();
     } catch (error: unknown) {
       toast("Gagal memperbarui akun: " + (error as Error).message, "error");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -505,7 +508,7 @@ export default function AdminTeachers() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-sm font-semibold text-slate-700">Status Akun</label>
                     <select
@@ -573,7 +576,7 @@ export default function AdminTeachers() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-sm font-semibold text-slate-700">Tambahan Kuota</label>
                     <select
@@ -616,6 +619,7 @@ export default function AdminTeachers() {
               <div className="flex justify-end gap-3 px-6 py-5 border-t border-slate-100 bg-slate-50/50 shrink-0">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   className="px-5 py-2.5 rounded-xl font-semibold text-slate-600 hover:bg-slate-200/50 transition-colors"
                   onClick={() => setIsEditModalOpen(false)}
                 >
@@ -623,9 +627,10 @@ export default function AdminTeachers() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl font-semibold bg-brand-600 text-white hover:bg-brand-700 shadow-md shadow-brand-500/20 transition-all"
+                  disabled={isSubmitting}
+                  className="px-5 py-2.5 rounded-xl font-semibold bg-brand-600 text-white hover:bg-brand-700 shadow-md shadow-brand-500/20 transition-all disabled:opacity-60"
                 >
-                  Simpan Perubahan
+                  {isSubmitting ? "Menyimpan..." : "Simpan Perubahan"}
                 </button>
               </div>
             </form>
