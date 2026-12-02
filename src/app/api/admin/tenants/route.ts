@@ -153,7 +153,15 @@ export async function DELETE(request: Request) {
 
     for (const table of childTables) {
       const { error } = await supabaseAdmin.from(table).delete().eq("tenant_id", tenantId);
-      if (error) throw new Error(`Gagal menghapus ${table}: ${error.message}`);
+      if (error) {
+        const msg = error.message || "";
+        const isMissingTable =
+          error.code === "PGRST205" ||
+          error.code === "42P01" ||
+          msg.includes("Could not find the table") ||
+          msg.includes("does not exist");
+        if (!isMissingTable) throw new Error(`Gagal menghapus ${table}: ${msg}`);
+      }
     }
 
     const { error: tenantDelError } = await supabaseAdmin.from("tenants").delete().eq("id", tenantId);
