@@ -106,7 +106,7 @@ export default function DashboardPage() {
         <div className="absolute left-0 bottom-0 w-64 h-64 bg-brand-500 rounded-full mix-blend-screen filter blur-3xl opacity-20 translate-y-1/3 -translate-x-1/4 pointer-events-none" />
         <div className="relative z-10">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-brand-100 text-[11px] font-bold tracking-wide uppercase mb-3 backdrop-blur-sm">
-            <i className="ti ti-sparkles text-brand-300" /> Teacher Panel
+            <i className="ti ti-sparkles text-brand-300" /> Panel Guru
           </div>
           <h1 className="text-2xl sm:text-4xl font-bold text-white mb-2 tracking-tight">Halo, {displayName}!</h1>
           <p className="text-brand-100 text-sm sm:text-base max-w-md">Siap mengajar hari ini? Pantau aktivitas dan perkembangan siswa Anda dengan mudah.</p>

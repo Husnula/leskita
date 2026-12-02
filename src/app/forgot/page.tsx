@@ -27,7 +27,7 @@ export default function ForgotPage() {
           <input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="nama@email.com" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:border-brand-500 outline-none" />
           <button type="submit" disabled={loading} className="w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2">{loading ? <i className="ti ti-loader-2 animate-spin" /> : <i className="ti ti-mail-forward" />}Kirim link reset</button>
         </form>
-        <div className="mt-6 flex justify-between text-sm"><Link href="/" className="font-bold text-brand-600">Kembali login</Link><Link href="/reset" className="text-slate-500">Sudah punya link?</Link></div>
+        <div className="mt-6 flex justify-between text-sm"><Link href="/login" className="font-bold text-brand-600">Kembali login</Link><Link href="/reset" className="text-slate-500">Sudah punya link?</Link></div>
       </div>
     </div>
   );

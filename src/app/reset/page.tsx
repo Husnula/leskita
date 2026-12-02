@@ -17,7 +17,7 @@ export default function ResetPage() {
     const { error } = await supabase.auth.updateUser({ password });
     setLoading(false);
     if (error) setErr(error.message);
-    else { setMsg("Password diperbarui! Mengalihkan..."); setTimeout(()=>router.push("/"), 1200); }
+    else { setMsg("Password diperbarui! Mengalihkan..."); setTimeout(()=>router.push("/login"), 1200); }
   };
   return (
     <div className="min-h-screen bg-surface flex items-center justify-center p-6 font-sans">

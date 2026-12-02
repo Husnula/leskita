@@ -4,13 +4,13 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { UiFeedbackProvider } from "@/components/UiFeedback";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://leskita.pages.dev"),
+  metadataBase: new URL("https://leskita.web.id"),
   title: {
-    default: "LesKita - Aplikasi Manajemen Lembaga Les",
+    default: "LesKita - Aplikasi Manajemen Guru Les Privat",
     template: "%s | LesKita",
   },
   description:
-    "Kelola jadwal, absensi, dan tagihan siswa lembaga les Anda dalam satu dashboard. Lebih rapi, lebih cepat, lebih profesional.",
+    "Aplikasi manajemen les untuk guru privat: jadwal, absensi, tagihan otomatis, invoice PDF, laporan belajar, dan portal orang tua dalam satu dashboard. Coba gratis 7 hari.",
   applicationName: "LesKita",
   manifest: "/site.webmanifest",
   openGraph: {

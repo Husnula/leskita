@@ -92,7 +92,7 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6 animate-fade-in-up max-w-5xl mx-auto">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
-        <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Pengaturan</h1><p className="text-sm text-slate-500 mt-1">Kelola preferensi akun & lembaga.</p></div>
+        <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Pengaturan</h1><p className="text-sm text-slate-500 mt-1">Kelola preferensi akun guru.</p></div>
         <button onClick={saveSettings} disabled={saving || activeTab === 'billing'} className="w-full sm:w-auto px-6 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><i className={`ti ${saving ? 'ti-loader-2 animate-spin' : 'ti-device-floppy'} text-lg`} />{saving ? 'Menyimpan...' : 'Simpan Perubahan'}</button>
       </div>
       <div className="flex flex-col md:flex-row gap-6">
@@ -128,9 +128,9 @@ export default function SettingsPage() {
           )}
           {activeTab === 'workspace' && (
             <div className="flex flex-col h-full">
-              <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50"><h3 className="text-lg font-bold text-slate-800">Detail Workspace</h3><p className="text-sm text-slate-500">Lembaga / tempat les.</p></div>
+              <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50"><h3 className="text-lg font-bold text-slate-800">Detail Akun Les</h3><p className="text-sm text-slate-500">Informasi akun guru les.</p></div>
               <div className="p-6 sm:p-8 flex flex-col gap-6">
-                <div className="flex flex-col gap-2 max-w-lg"><label className="text-sm font-semibold text-slate-700">Nama Lembaga / Workspace</label><input type="text" value={tenantData.workspace_name} onChange={e=>setTenantData({ workspace_name: e.target.value })} className={inputClass} placeholder="LesKita Academy" /></div>
+                <div className="flex flex-col gap-2 max-w-lg"><label className="text-sm font-semibold text-slate-700">Nama Akun / Tempat Les</label><input type="text" value={tenantData.workspace_name} onChange={e=>setTenantData({ workspace_name: e.target.value })} className={inputClass} placeholder="LesKita Academy" /></div>
                 <div className="flex flex-col gap-2 max-w-lg"><label className="text-sm font-semibold text-slate-700">ID Workspace</label><div className="relative"><i className="ti ti-fingerprint absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-lg pointer-events-none" /><input type="text" value={tenantId} disabled className={`${inputDisabledClass} pl-10 font-mono text-xs`} /></div><span className="text-[11px] text-slate-400">Identifier unik tenant.</span></div>
               </div>
             </div>

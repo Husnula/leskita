@@ -11,7 +11,7 @@ const STATIC_ITEMS: CommandItem[] = [
   { label: "Laporan", href: "/dashboard/reports", icon: "ti-file-analytics" },
   { label: "Tagihan", href: "/dashboard/fees", icon: "ti-file-invoice" },
   { label: "Pengaturan", href: "/dashboard/settings", icon: "ti-settings" },
-  { label: "Parent Portal", href: "/parent", icon: "ti-users" },
+  { label: "Parent Portal", href: "/ortu", icon: "ti-users" },
   { label: "Admin Guru", href: "/dashboard/admin/teachers", icon: "ti-chalkboard" },
   { label: "Admin Paket", href: "/dashboard/admin/plans", icon: "ti-package" },
 ];

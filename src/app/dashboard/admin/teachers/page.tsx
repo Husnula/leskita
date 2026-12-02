@@ -181,7 +181,7 @@ export default function AdminTeachers() {
       {/* ── Page Header ──────────────────────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Manajemen Guru & Lembaga</h1>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Manajemen Guru</h1>
           <p className="text-sm text-slate-500 mt-1">Kelola data guru, status berlangganan, dan workspace di platform Anda.</p>
         </div>
         <div className="flex flex-col sm:flex-row items-center gap-3">

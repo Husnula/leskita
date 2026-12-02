@@ -4,12 +4,14 @@ import { useRouter, usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import { CommandPalette } from "@/components/CommandPalette";
+import { WHATSAPP_URL } from "@/lib/constants";
 import dayjs from "dayjs";
 type NotifItem = { id: string; title: string; desc: string; time: string; read?: boolean };
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<{ id: string; email?: string | null } | null>(null);
   const [role, setRole] = useState<string>("TEACHER");
+  const [tenantStatus, setTenantStatus] = useState<string>("");
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifs, setNotifs] = useState<NotifItem[]>([]);
   const [notifCount, setNotifCount] = useState(0);
@@ -34,24 +36,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     const checkSession = async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { router.push("/"); return; }
+      if (!session) { router.push("/login"); return; }
       setUser({ id: session.user.id, email: session.user.email });
-      const { data: profile } = await supabase.from('profiles').select('*, tenants(*)').eq('id', session.user.id).single() as { data: { tenant_id: string; role: string; tenants: { workspace_name: string } | null } | null };
-      if (profile?.role) {
-        setRole(profile.role);
-        if (profile.role === 'ADMIN' && pathname === '/dashboard') router.push('/dashboard/admin');
-        if (profile.role !== 'ADMIN' && profile.tenant_id) {
-          fetchNotifs(profile.tenant_id);
-          const { data: studs } = await supabase.from('students').select('id, name').eq('tenant_id', profile.tenant_id).limit(20) as { data: { id: string; name: string }[] | null };
-          setDynamicCmdItems((studs ?? []).map(s=>({ label: s.name, href: `/dashboard/students`, keywords: s.name })));
-        }
-      }
+      const { data: profile } = await supabase.from('profiles').select('*, tenants(*)').eq('id', session.user.id).single() as { data: { tenant_id: string; role: string; tenants: { workspace_name: string; status?: string } | null } | null };
       if (!profile) {
-        const { data: tenant } = await supabase.from('tenants').insert({ teacher_user_id: session.user.id, workspace_name: `Workspace ${session.user.user_metadata?.full_name || session.user.email?.split('@')[0] || 'Guru'}`, status: 'ACTIVE' } as never).select().single() as { data: { id: string } | null };
-        if (tenant) {
-          await supabase.from('profiles').insert({ id: session.user.id, tenant_id: tenant.id, name: session.user.user_metadata?.full_name || session.user.email?.split('@')[0], role: 'TEACHER' } as never);
-          setRole('TEACHER');
-        }
+        await supabase.auth.signOut();
+        router.push("/login");
+        return;
+      }
+      if (profile.role === 'PARENT') {
+        router.push("/ortu");
+        return;
+      }
+      setRole(profile.role);
+      setTenantStatus(profile.tenants?.status ?? "");
+      if (profile.role === 'ADMIN' && pathname === '/dashboard') router.push('/dashboard/admin');
+      if (profile.role !== 'ADMIN' && profile.tenant_id) {
+        fetchNotifs(profile.tenant_id);
+        const { data: studs } = await supabase.from('students').select('id, name').eq('tenant_id', profile.tenant_id).limit(20) as { data: { id: string; name: string }[] | null };
+        setDynamicCmdItems((studs ?? []).map(s=>({ label: s.name, href: `/dashboard/students`, keywords: s.name })));
       }
       setLoading(false);
     };
@@ -71,7 +74,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     })();
     return () => { if (channel) supabase.removeChannel(channel); };
   }, [user, role, fetchNotifs]);
-  const handleLogout = async () => { await supabase.auth.signOut(); router.push("/"); };
+  const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') { e.preventDefault(); setCmdOpen(v=>!v); } };
     window.addEventListener('keydown', onKey); return ()=>window.removeEventListener('keydown', onKey);
@@ -97,8 +100,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="flex flex-col md:flex-row h-screen bg-surface font-sans text-[14px]">
       <aside className="hidden md:flex w-[260px] shrink-0 bg-slate-950 flex-col h-screen overflow-y-auto relative z-20">
-        <div className="px-6 py-8 flex items-center gap-3"><img src="/logo-icon.svg" alt="LesKita" className="w-10 h-10 rounded-xl shrink-0" /><div><div className="text-xl font-bold text-white tracking-tight">LesKita</div><div className="text-xs text-brand-300/80 font-medium tracking-wide">{role === 'ADMIN' ? 'SUPER ADMIN' : 'TEACHER PANEL'}</div></div></div>
-        <nav className="px-4 py-2 flex-1 flex flex-col gap-1.5"><div className="text-[11px] font-semibold text-slate-500 tracking-wider uppercase px-2 mb-2 mt-4">Main Menu</div>{activeMenuItems.map((item) => {
+        <div className="px-6 py-8 flex items-center gap-3"><img src="/logo-icon.svg" alt="LesKita" className="w-10 h-10 rounded-xl shrink-0" /><div><div className="text-xl font-bold text-white tracking-tight">LesKita</div><div className="text-xs text-brand-300/80 font-medium tracking-wide">{role === 'ADMIN' ? 'SUPER ADMIN' : 'PANEL GURU'}</div></div></div>
+        <nav className="px-4 py-2 flex-1 flex flex-col gap-1.5"><div className="text-[11px] font-semibold text-slate-500 tracking-wider uppercase px-2 mb-2 mt-4">Menu</div>{activeMenuItems.map((item) => {
           const isActive = pathname === item.href;
           return <Link key={item.href} href={item.href} className={`flex items-center gap-3.5 px-3.5 py-3 rounded-xl text-[14px] font-medium transition-all group relative overflow-hidden ${isActive ? 'text-white bg-white/10' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>{isActive && <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-1/2 bg-brand-500 rounded-r-full" />}<i className={`ti ${item.icon} text-[20px] ${isActive ? 'text-brand-400' : 'group-hover:scale-110'}`} /><span className="truncate">{item.label}</span></Link>;
         })}</nav>
@@ -115,7 +118,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="flex md:hidden items-center gap-2 mr-auto"><img src="/logo-icon.svg" alt="LesKita" className="w-8 h-8 rounded-lg" /><div className="text-lg font-bold text-slate-800 tracking-tight">LesKita</div></div>
           <button onClick={()=>setCmdOpen(true)} className="hidden md:flex items-center gap-3 bg-slate-100 hover:bg-slate-200/70 border border-transparent focus-within:bg-white focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-500/10 rounded-xl py-2.5 px-4 flex-1 max-w-[400px] text-left transition-all"><i className="ti ti-search text-[18px] text-slate-400" /><span className="text-[14px] text-slate-400 font-medium">Cari siswa, tagihan...</span><span className="ml-auto hidden sm:flex items-center gap-1 opacity-50"><kbd className="text-[10px] px-1.5 py-0.5 rounded-md border border-slate-300 bg-white">Ctrl</kbd><kbd className="text-[10px] px-1.5 py-0.5 rounded-md border border-slate-300 bg-white">K</kbd></span></button>
           <div className="ml-auto flex items-center gap-1 md:gap-3">
-            <Link href="/parent" className="hidden md:flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"><i className="ti ti-users" />Parent</Link>
+            <Link href="/ortu" className="hidden md:flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"><i className="ti ti-users" />Portal Orang Tua</Link>
             <div className="relative">
               <button onClick={()=>setNotifOpen(v=>!v)} className="w-10 h-10 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 relative"><i className="ti ti-bell text-[22px]" />{notifCount > 0 && <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-danger-500 border-2 border-white rounded-full" />}</button>
               {notifOpen && (
@@ -138,7 +141,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </header>
         <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-8 md:pb-8 relative">
           <div className="absolute inset-0 pointer-events-none opacity-[0.02]" style={{ backgroundImage: 'radial-gradient(circle at 2px 2px, black 1px, transparent 0)', backgroundSize: '24px 24px' }} />
-          <div className="relative z-10 max-w-7xl mx-auto h-full animate-fade-in-up">{children}</div>
+          <div className="relative z-10 max-w-7xl mx-auto h-full animate-fade-in-up">
+            {role !== 'ADMIN' && tenantStatus === 'SUSPENDED' && (
+              <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-danger-200 bg-danger-50 px-5 py-4 text-danger-800">
+                <div className="flex items-start gap-3">
+                  <i className="ti ti-lock text-xl text-danger-600 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-bold">Akun dalam mode baca saja</div>
+                    <p className="text-sm text-danger-700 mt-0.5">Masa coba telah berakhir. Data Anda tetap tersimpan, tetapi penambahan dan perubahan data dinonaktifkan.</p>
+                  </div>
+                </div>
+                <a href={WHATSAPP_URL} className="shrink-0 rounded-xl bg-danger-600 hover:bg-danger-700 px-4 py-2 text-sm font-semibold text-white text-center transition-colors">
+                  Aktifkan via WhatsApp
+                </a>
+              </div>
+            )}
+            {children}
+          </div>
         </main>
       </div>
       <CommandPalette dynamicItems={dynamicCmdItems} open={cmdOpen} onClose={()=>setCmdOpen(false)} />

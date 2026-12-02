@@ -88,7 +88,7 @@ export default function AdminDashboard() {
       </div>
       <div className="block md:hidden"><h2 className="text-lg font-bold text-slate-800 mb-4 px-1">Aksi Cepat</h2><div className="grid grid-cols-2 gap-4"><GridMenuCard icon="ti-chalkboard" label="Kelola Guru" href="/dashboard/admin/teachers" bgClass="bg-brand-50 border border-brand-100" iconClass="text-brand-600" /><GridMenuCard icon="ti-package" label="Paket SaaS" href="/dashboard/admin/plans" bgClass="bg-brand-50 border border-brand-100" iconClass="text-brand-600" /></div></div>
       <div><h2 className="text-lg font-bold text-slate-800 mb-4 px-1 md:hidden">Ringkasan</h2><div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        <StatCard label="Total Lembaga" value={stats.totalTenants} icon="ti-building-skyscraper" iconBg="bg-brand-500" iconColor="text-brand-600" />
+        <StatCard label="Total Guru" value={stats.totalTenants} icon="ti-building-skyscraper" iconBg="bg-brand-500" iconColor="text-brand-600" />
         <StatCard label="Aktif Berlangganan" value={stats.activeTenants} icon="ti-plug-connected" iconBg="bg-success-500" iconColor="text-success-600" />
         <StatCard label="Siswa Terdaftar" value={stats.totalStudents} icon="ti-users-group" iconBg="bg-brand-500" iconColor="text-brand-600" />
         <StatCard label="Estimasi MRR" value={stats.mrr > 0 ? formatRupiah(stats.mrr) : "Rp 0"} icon="ti-chart-bar" iconBg="bg-warning-500" iconColor="text-warning-600" />

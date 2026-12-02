@@ -121,7 +121,40 @@ export default function StudentsPage() {
             <thead><tr className="border-b border-slate-100 bg-white">{["Nama Siswa","Kelas / Mapel","Nama Wali","No. HP / WA","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase tracking-wider text-slate-400 ${i===5?'text-right':''}`}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100/80">
               {loading ? Array.from({length:4}).map((_,i)=><tr key={i}>{Array.from({length:6}).map((_,j)=><td key={j} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td>)}</tr>)
-              : students.length===0 ? <tr><td colSpan={6}><div className="flex flex-col items-center justify-center py-20 text-center px-4"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-3 border border-slate-100"><i className="ti ti-users-group text-3xl text-slate-300" /></div><h3 className="text-lg font-bold text-slate-700">Tidak ada data</h3><p className="text-slate-500 text-sm max-w-[250px] mt-1">Tidak ditemukan atau belum ada data siswa.</p></div></td></tr>
+              : students.length===0 ? (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="flex flex-col items-center justify-center py-20 text-center px-4">
+                      <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-3 border border-slate-100">
+                        <i className="ti ti-users-group text-3xl text-slate-300" />
+                      </div>
+                      {debouncedSearch.trim() === "" && statusFilter === "all" ? (
+                        <>
+                          <h3 className="text-lg font-bold text-slate-700">Belum ada siswa</h3>
+                          <p className="text-slate-600 text-sm max-w-xs mt-1">
+                            Tambahkan siswa pertama Anda untuk mulai membuat jadwal dan tagihan.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={openAdd}
+                            className="mt-5 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold shadow-md flex items-center justify-center gap-2"
+                          >
+                            <i className="ti ti-user-plus text-lg" />
+                            Tambah Siswa
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <h3 className="text-lg font-bold text-slate-700">Tidak ada siswa</h3>
+                          <p className="text-slate-600 text-sm max-w-xs mt-1">
+                            Tidak ada siswa yang cocok dengan pencarian.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
               : students.map(s=>(
                 <tr key={s.id} className="hover:bg-slate-50/80 transition-colors group">
                   <td className="px-6 py-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center text-brand-700 font-bold text-sm shadow-inner shrink-0">{s.name.charAt(0).toUpperCase()}</div><span className="text-sm font-bold text-slate-800">{s.name}</span></div></td>

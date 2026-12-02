@@ -71,13 +71,31 @@ export async function POST(request: Request) {
 
     const userId = authData.data.user.id;
 
+    const effectiveStatus = status || "TRIAL";
+    let trialEnd: string | null = null;
+    if (effectiveStatus === "TRIAL") {
+      let trialDays = 7;
+      if (planId) {
+        const { data: planRow } = await supabaseAdmin
+          .from("plans")
+          .select("features")
+          .eq("id", planId)
+          .maybeSingle() as { data: { features: { trial_days?: number } | null } | null };
+        if (planRow?.features?.trial_days && Number(planRow.features.trial_days) > 0) {
+          trialDays = Number(planRow.features.trial_days);
+        }
+      }
+      trialEnd = new Date(Date.now() + trialDays * 86400000).toISOString();
+    }
+
     const { data: tenantData, error: tenantError } = await supabaseAdmin
       .from("tenants")
       .insert({
         teacher_user_id: userId,
         workspace_name: workspaceName.trim(),
-        status: status || "TRIAL",
+        status: effectiveStatus,
         plan_id: planId || null,
+        trial_end: trialEnd,
       })
       .select("id")
       .single();
