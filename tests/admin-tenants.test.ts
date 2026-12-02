@@ -76,7 +76,7 @@ describe("/api/admin/tenants", () => {
     const json = await res.json();
     expect(res.status).toBe(200);
     expect(json.success).toBe(true);
-    expect(mockDeleteEq).toHaveBeenCalledTimes(12); // 11 child tables + tenants
+    expect(mockDeleteEq).toHaveBeenCalledTimes(14); // 11 child tables + purge audit_logs (2x) + tenants
     expect(mockDeleteUser).toHaveBeenCalledWith("u-teacher");
   });
 });

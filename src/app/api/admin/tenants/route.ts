@@ -164,17 +164,38 @@ export async function DELETE(request: Request) {
       }
     }
 
+    // Trigger audit di students/fees/sessions membuat baris audit baru selama
+    // penghapusan di atas, jadi bersihkan sekali lagi sebelum menghapus tenant.
+    await supabaseAdmin.from("audit_logs").delete().eq("tenant_id", tenantId);
+
     const { error: tenantDelError } = await supabaseAdmin.from("tenants").delete().eq("id", tenantId);
     if (tenantDelError) throw tenantDelError;
 
+    let warning = "";
+
     if (tenant.teacher_user_id) {
-      const { error: deleteUserError } = await supabaseAdmin.auth.admin.deleteUser(tenant.teacher_user_id);
-      if (deleteUserError && !deleteUserError.message.toLowerCase().includes("not found")) {
-        throw deleteUserError;
+      // Satu akun guru bisa punya lebih dari satu tenant. Menghapus auth user
+      // saat tenant lain masih mereferensikannya akan gagal ("Database error
+      // deleting user"), jadi periksa dulu.
+      const { data: otherTenants } = await supabaseAdmin
+        .from("tenants")
+        .select("id")
+        .eq("teacher_user_id", tenant.teacher_user_id);
+
+      if (otherTenants && otherTenants.length > 0) {
+        warning = " Akun login guru tidak dihapus karena masih memiliki workspace lain.";
+      } else {
+        // Bersihkan referensi sisa yang bisa memblokir delete auth user.
+        await supabaseAdmin.from("audit_logs").delete().eq("actor_id", tenant.teacher_user_id);
+
+        const { error: deleteUserError } = await supabaseAdmin.auth.admin.deleteUser(tenant.teacher_user_id);
+        if (deleteUserError && !deleteUserError.message.toLowerCase().includes("not found")) {
+          warning = ` Akun login guru gagal dihapus: ${deleteUserError.message}`;
+        }
       }
     }
 
-    return NextResponse.json({ success: true, message: "Workspace guru beserta seluruh datanya berhasil dihapus." });
+    return NextResponse.json({ success: true, message: "Workspace guru beserta seluruh datanya berhasil dihapus." + warning });
   } catch (error: unknown) {
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Terjadi kesalahan saat menghapus tenant." },
