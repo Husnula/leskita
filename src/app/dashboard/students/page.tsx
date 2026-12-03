@@ -9,7 +9,7 @@ import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscri
 import { WHATSAPP_URL } from "@/lib/constants";
 import { formatRupiah } from "@/lib/format";
 import { planFeeLabel, type PricingPlan } from "@/lib/pricing";
-type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; status: string; created_at: string | null; };
+type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; status: string; created_at: string | null; };
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
@@ -32,7 +32,7 @@ export default function StudentsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY" });
+  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0 });
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [planUsage, setPlanUsage] = useState<Record<string, number>>({});
   const [defaultFee, setDefaultFee] = useState(0);
@@ -104,7 +104,7 @@ export default function StudentsPage() {
   }, [tenantId, quotaTick]);
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: name === "fee_amount" ? Number(value) : value }));
+    setFormData(prev => ({ ...prev, [name]: name === "fee_amount" || name === "discount_amount" ? Number(value) : value }));
   };
   const selectedPlan = plans.find(p => p.id === formData.pricing_plan_id) || null;
   const selectedPlanMembers = selectedPlan
@@ -129,14 +129,14 @@ export default function StudentsPage() {
   const resetForm = () => {
     setFormData({
       name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "",
-      fee_amount: defaultFee, pricing_plan_id: "", fee_type: "MONTHLY",
+      fee_amount: defaultFee, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0,
     });
     setEditingId(null);
   };
   const openAdd = () => { resetForm(); setIsModalOpen(true); };
   const openEdit = (s: Student) => {
     setEditingId(s.id);
-    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount), pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY" });
+    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount), pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", discount_amount: Number(s.discount_amount) || 0 });
     setIsModalOpen(true);
   };
   const validate = () => {
@@ -144,6 +144,7 @@ export default function StudentsPage() {
     if (!isEmail(formData.parent_email)) return "Email wali tidak valid.";
     if (!isPhone(formData.phone)) return "No HP harus format 08... (8-15 digit).";
     if (Number(formData.fee_amount) < 0) return "Tarif tidak boleh negatif.";
+    if (Number(formData.discount_amount) < 0) return "Potongan tidak boleh negatif.";
     return null;
   };
   const handleSubmit = async (e: React.FormEvent) => {
@@ -159,10 +160,11 @@ export default function StudentsPage() {
     try {
       if (editingId) {
         const baseUpdate = { name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), fee_type: formData.fee_type };
-        const { error } = await supabase.from('students').update({ ...baseUpdate, pricing_plan_id: formData.pricing_plan_id || null } as never).eq('id', editingId);
+        const optional = { pricing_plan_id: formData.pricing_plan_id || null, discount_amount: Number(formData.discount_amount) || 0 };
+        const { error } = await supabase.from('students').update({ ...baseUpdate, ...optional } as never).eq('id', editingId);
         if (error) {
-          // Kolom pricing_plan_id baru ada setelah migrasi 010 — jangan gagal total.
-          if (!error.message.includes("pricing_plan_id")) throw error;
+          // Kolom pricing_plan_id / discount_amount baru ada setelah migrasi 010 & 011.
+          if (!error.message.includes("pricing_plan_id") && !error.message.includes("discount_amount")) throw error;
           const retry = await supabase.from('students').update(baseUpdate as never).eq('id', editingId);
           if (retry.error) throw retry.error;
         }
@@ -291,6 +293,9 @@ export default function StudentsPage() {
                         {s.fee_type === "PER_SESSION" ? "per sesi" : "per bulan"}
                         {!s.pricing_plan_id && " · manual"}
                       </span>
+                      {Number(s.discount_amount) > 0 && (
+                        <span className="text-[11px] font-semibold text-success-600">− {formatRupiah(Number(s.discount_amount))} potongan</span>
+                      )}
                     </div>
                   </td>
                   <td className="px-6 py-4"><button onClick={()=>toggleStatus(s)} title="Toggle status" className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${s.status==='ACTIVE'?'bg-success-50 text-success-700':'bg-slate-100 text-slate-600'}`}>{s.status==='ACTIVE'&&<span className="w-1.5 h-1.5 rounded-full bg-success-500 shrink-0" />}{s.status==='ACTIVE'?'Aktif':'Tidak Aktif'}</button></td>
@@ -349,6 +354,15 @@ export default function StudentsPage() {
                 <FormField label={planFeeLabel(selectedPlan)}>
                   <input type="number" name="fee_amount" value={formData.fee_amount} onChange={handleInputChange} min={0} className={inputClass} />
                 </FormField>
+                <div className="md:col-span-2">
+                  <FormField label="Potongan per Tagihan (Rp)">
+                    <input type="number" name="discount_amount" value={formData.discount_amount} onChange={handleInputChange} min={0} className={inputClass} />
+                  </FormField>
+                  <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+                    <i className="ti ti-discount-2" />
+                    Isi 0 kalau tanpa potongan. Nilai ini dikurangkan dari setiap tagihan siswa (bulanan maupun per sesi).
+                  </p>
+                </div>
                 <div className="md:col-span-2 mt-2 pt-2 border-t border-slate-100"><h4 className="text-sm font-bold text-slate-800 mb-4">Informasi Kontak Orang Tua/Wali</h4></div>
                 <FormField label="Nama Orang Tua / Wali" required><input type="text" name="parent_name" value={formData.parent_name} onChange={handleInputChange} required className={inputClass} placeholder="Bp. Susanto" /></FormField>
                 <FormField label="Email Wali" required><input type="email" name="parent_email" value={formData.parent_email} onChange={handleInputChange} required className={inputClass} placeholder="susanto@example.com" /></FormField>

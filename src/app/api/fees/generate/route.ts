@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
 import { generateInvoiceNo } from "@/lib/format";
-import { buildMonthlyDrafts, type PlanRow, type StudentRow } from "@/lib/fees";
+import { buildMonthlyDrafts, buildPerSessionDrafts, type PlanRow, type StudentRow } from "@/lib/fees";
 
 export const runtime = "edge";
 
@@ -14,7 +14,18 @@ type TenantRow = {
   plan: { name: string; student_limit: number } | null;
 };
 
-// POST /api/fees/generate — buat tagihan bulanan dari tarif katalog (server-side).
+type AttendanceRow = { id: string; student_id: string };
+
+function monthBounds(period: string) {
+  const [y, m] = period.split("-").map(Number);
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  return {
+    startIso: new Date(`${period}-01T00:00:00+07:00`).toISOString(),
+    endIso: new Date(`${next}-01T00:00:00+07:00`).toISOString(),
+  };
+}
+
+// POST /api/fees/generate — tagihan bulanan dari tarif + tagihan per sesi dari absensi.
 export async function POST(request: Request) {
   const supabaseAdmin = getAdminClient();
   if (!supabaseAdmin) {
@@ -55,7 +66,7 @@ export async function POST(request: Request) {
 
     const { data: students } = await supabaseAdmin
       .from("students")
-      .select("id, name, fee_amount, fee_type, pricing_plan_id")
+      .select("*")
       .eq("tenant_id", profile.tenant_id)
       .eq("status", "ACTIVE") as { data: StudentRow[] | null };
 
@@ -64,6 +75,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         success: true, created: 0, total: 0,
         skipped: { perSession: [], noFee: [], existing: [] },
+        perSession: { ready: true, students: 0, units: 0, skipped: [] },
         message: "Tidak ada siswa aktif.",
       });
     }
@@ -86,6 +98,12 @@ export async function POST(request: Request) {
       planUsage.set(s.pricing_plan_id, (planUsage.get(s.pricing_plan_id) ?? 0) + 1);
     }
 
+    const { data: settings } = await supabaseAdmin
+      .from("teacher_settings")
+      .select("*")
+      .eq("tenant_id", profile.tenant_id)
+      .maybeSingle() as { data: { default_due_day: number | null; prorate_first_month: boolean | null } | null };
+
     const { data: existingFees } = await supabaseAdmin
       .from("fees")
       .select("student_id")
@@ -93,27 +111,71 @@ export async function POST(request: Request) {
       .eq("period", period) as { data: { student_id: string }[] | null };
     const existingIds = new Set((existingFees ?? []).map((f) => f.student_id));
 
-    const { drafts, skipped } = buildMonthlyDrafts(activeStudents, plans, planUsage, existingIds);
+    const monthly = buildMonthlyDrafts(activeStudents, plans, planUsage, existingIds, {
+      period,
+      prorate: Boolean(settings?.prorate_first_month),
+    });
 
-    if (drafts.length === 0) {
+    // --- Tagihan per sesi: hanya absensi yang belum pernah ditagih ---
+    let perSessionReady = true;
+    const perSessionSkipped: { student: string; reason: string }[] = [];
+    let perSessionCreated = 0;
+    let perSessionUnits = 0;
+    let perSessionStudents = 0;
+    const attendanceIdsByStudent = new Map<string, string[]>();
+
+    const { startIso, endIso } = monthBounds(period);
+    const { data: attendanceRows, error: attendanceError } = await supabaseAdmin
+      .from("attendance")
+      .select("id, student_id, sessions!inner(start_at)")
+      .eq("tenant_id", profile.tenant_id)
+      .eq("billable", true)
+      .is("fee_id", null)
+      .gte("sessions.start_at", startIso)
+      .lt("sessions.start_at", endIso) as { data: AttendanceRow[] | null; error: { message: string } | null };
+
+    let perSessionDrafts: ReturnType<typeof buildPerSessionDrafts>["drafts"] = [];
+
+    if (attendanceError) {
+      // Sebelum migrasi 011, kolom attendance.fee_id belum ada.
+      if (attendanceError.message.includes("fee_id")) {
+        perSessionReady = false;
+        perSessionSkipped.push({ student: "-", reason: "jalankan migrasi 011_faseC_billing.sql" });
+      } else {
+        throw attendanceError;
+      }
+    } else {
+      for (const row of attendanceRows ?? []) {
+        const list = attendanceIdsByStudent.get(row.student_id) ?? [];
+        list.push(row.id);
+        attendanceIdsByStudent.set(row.student_id, list);
+      }
+      const counts = new Map<string, number>();
+      for (const [studentId, ids] of attendanceIdsByStudent) counts.set(studentId, ids.length);
+
+      const built = buildPerSessionDrafts(activeStudents, plans, counts);
+      perSessionDrafts = built.drafts;
+      perSessionSkipped.push(...built.skipped);
+      perSessionUnits = perSessionDrafts.reduce((sum, d) => sum + d.quantity, 0);
+      perSessionStudents = perSessionDrafts.length;
+    }
+
+    if (monthly.drafts.length === 0 && perSessionDrafts.length === 0) {
       return NextResponse.json({
-        success: true, created: 0, total: 0, skipped,
+        success: true, created: 0, total: 0,
+        skipped: monthly.skipped,
+        perSession: { ready: perSessionReady, students: 0, units: 0, skipped: perSessionSkipped },
         message: "Tidak ada tagihan baru untuk periode ini.",
       });
     }
 
     // Jatuh tempo: ikuti Default Jatuh Tempo di Akun, tapi jangan pernah di masa lalu.
-    const { data: settings } = await supabaseAdmin
-      .from("teacher_settings")
-      .select("default_due_day")
-      .eq("tenant_id", profile.tenant_id)
-      .maybeSingle() as { data: { default_due_day: number | null } | null };
     const dueDay = Math.min(Math.max(Number(settings?.default_due_day) || 10, 1), 28);
     const todayJakarta = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
     const candidate = `${period}-${String(dueDay).padStart(2, "0")}`;
     const dueDate = candidate < todayJakarta ? todayJakarta : candidate;
 
-    const payload = drafts.map((d) => ({
+    const monthlyPayload = monthly.drafts.map((d) => ({
       tenant_id: profile.tenant_id,
       student_id: d.student_id,
       period,
@@ -128,18 +190,72 @@ export async function POST(request: Request) {
       invoice_no: generateInvoiceNo(),
     }));
 
-    const { error: insertError } = await supabaseAdmin.from("fees").insert(payload);
-    if (insertError) throw insertError;
+    let monthlyTotal = 0;
+    if (monthlyPayload.length > 0) {
+      const { error } = await supabaseAdmin.from("fees").insert(monthlyPayload);
+      if (error) throw error;
+      monthlyTotal = monthlyPayload.reduce((sum, p) => sum + p.amount, 0);
+    }
 
-    const total = payload.reduce((sum, p) => sum + p.amount, 0);
+    let perSessionTotal = 0;
+    if (perSessionDrafts.length > 0) {
+      const payload = perSessionDrafts.map((d) => ({
+        tenant_id: profile.tenant_id,
+        student_id: d.student_id,
+        period,
+        description: d.description,
+        amount: d.amount,
+        quantity: d.quantity,
+        unit_amount: d.unit_amount,
+        due_date: dueDate,
+        status: "UNPAID",
+        source_type: "ATTENDANCE",
+        calculation_status: "FINAL",
+        invoice_no: generateInvoiceNo(),
+      }));
+
+      const { data: inserted, error } = await supabaseAdmin
+        .from("fees")
+        .insert(payload)
+        .select("id, student_id") as { data: { id: string; student_id: string }[] | null; error: { message: string } | null };
+      if (error) throw error;
+
+      // Tandai absensi yang sudah masuk tagihan supaya tidak tertagih dua kali.
+      const feeByStudent = new Map((inserted ?? []).map((f) => [f.student_id, f.id]));
+      for (const draft of perSessionDrafts) {
+        const feeId = feeByStudent.get(draft.student_id);
+        if (!feeId) continue;
+        const ids = attendanceIdsByStudent.get(draft.student_id) ?? [];
+        if (ids.length === 0) continue;
+        const { error: linkError } = await supabaseAdmin
+          .from("attendance")
+          .update({ fee_id: feeId })
+          .in("id", ids);
+        if (linkError) throw linkError;
+      }
+
+      perSessionCreated = payload.length;
+      perSessionTotal = payload.reduce((sum, p) => sum + p.amount, 0);
+    }
+
     return NextResponse.json({
       success: true,
-      created: payload.length,
-      total,
+      created: monthlyPayload.length + perSessionCreated,
+      monthlyCreated: monthlyPayload.length,
+      monthlyTotal,
+      perSession: {
+        ready: perSessionReady,
+        created: perSessionCreated,
+        students: perSessionStudents,
+        units: perSessionUnits,
+        total: perSessionTotal,
+        skipped: perSessionSkipped,
+      },
+      total: monthlyTotal + perSessionTotal,
       period,
       dueDate,
-      skipped,
-      message: `${payload.length} tagihan dibuat.`,
+      skipped: monthly.skipped,
+      message: `${monthlyPayload.length + perSessionCreated} tagihan dibuat.`,
     });
   } catch (error: unknown) {
     return NextResponse.json(

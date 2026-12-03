@@ -51,6 +51,7 @@ export async function POST(request: Request) {
       fee_amount: Number(body.fee_amount) || 0,
       fee_type: feeType,
       pricing_plan_id: planId,
+      discount_amount: Math.max(Number(body.discount_amount) || 0, 0),
       status: "ACTIVE",
     };
 
@@ -105,25 +106,28 @@ export async function POST(request: Request) {
       );
     }
 
-    let insertResult = await supabaseAdmin
-      .from("students")
-      .insert({ ...student, tenant_id: profile.tenant_id })
-      .select("id")
-      .single() as { data: { id: string } | null; error: { message: string } | null };
-
-    // Sebelum migrasi 010 dijalankan, kolom pricing_plan_id belum ada. Jangan sampai
-    // penambahan siswa gagal total — simpan sebagai tarif manual.
-    if (insertResult.error?.message.includes("pricing_plan_id")) {
-      insertResult = await supabaseAdmin
+    // Kolom opsional dari migrasi 010/011 bisa belum ada di database lama.
+    // Jangan sampai penambahan siswa gagal total — simpan tanpa kolom tersebut.
+    const optionalColumns = ["pricing_plan_id", "discount_amount"];
+    let insertPayload: Record<string, unknown> = { ...student, tenant_id: profile.tenant_id };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data, error } = await supabaseAdmin
         .from("students")
-        .insert({ ...student, pricing_plan_id: undefined, tenant_id: profile.tenant_id })
+        .insert(insertPayload)
         .select("id")
         .single() as { data: { id: string } | null; error: { message: string } | null };
-    }
-    if (insertResult.error) throw insertResult.error;
-    if (!insertResult.data) throw new Error("Data siswa tidak tersimpan.");
 
-    return NextResponse.json({ success: true, id: insertResult.data.id, message: "Data siswa disimpan." });
+      if (!error && data) {
+        return NextResponse.json({ success: true, id: data.id, message: "Data siswa disimpan." });
+      }
+      const missing = error ? optionalColumns.find((col) => error.message.includes(col)) : undefined;
+      if (!missing) throw error ?? new Error("Data siswa tidak tersimpan.");
+      const nextPayload = { ...insertPayload };
+      delete nextPayload[missing];
+      insertPayload = nextPayload;
+    }
+
+    throw new Error("Data siswa tidak tersimpan.");
   } catch (error: unknown) {
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Terjadi kesalahan saat menyimpan siswa." },

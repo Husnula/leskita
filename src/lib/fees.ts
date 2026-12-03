@@ -1,8 +1,11 @@
-// Logika pembuatan tagihan bulanan (Fase B).
+// Logika pembuatan tagihan (Fase B & C).
 // Tagihan tetap PER SISWA, tetapi nominalnya mengikuti tarif katalog:
 //   - PER_STUDENT : nominal tarif (atau nominal khusus siswa)
 //   - SPLIT_EQUAL : total tarif dibagi rata jumlah siswa aktif di tarif itu
-//   - PER_SESSION : dilewati (ditagih dari kehadiran, Fase C)
+//   - PER_SESSION : satu tagihan per periode dari absensi (jumlah hadir × tarif)
+// Ditambah: potongan tetap per siswa dan prorate bulan pertama (opsional per guru).
+
+import { formatRupiah } from "./format";
 
 export type StudentRow = {
   id: string;
@@ -10,6 +13,8 @@ export type StudentRow = {
   fee_amount: number | null;
   fee_type: string | null;
   pricing_plan_id: string | null;
+  discount_amount?: number | null;
+  start_date?: string | null;
 };
 
 export type PlanRow = {
@@ -30,17 +35,58 @@ export type MonthlyDraft = {
   description: string;
 };
 
+export type PerSessionDraft = {
+  student_id: string;
+  student_name: string;
+  amount: number;
+  description: string;
+  quantity: number;
+  unit_amount: number;
+};
+
 /** Bagi total tarif patungan; pembulatan ke atas supaya guru tidak kurang terima. */
 export function splitShare(total: number, memberCount: number) {
   if (memberCount <= 1) return total;
   return Math.ceil(total / memberCount);
 }
 
+/** Potongan tidak pernah membuat tagihan negatif. */
+export function applyDiscount(amount: number, discount?: number | null) {
+  return Math.max(Math.round(amount - (Number(discount) || 0)), 0);
+}
+
+export function daysInMonth(period: string) {
+  const [y, m] = period.split("-").map(Number);
+  return new Date(y, m, 0).getDate();
+}
+
+/**
+ * Prorate bulan pertama: siswa yang mulai tanggal 10 hanya ditagih sisa hari
+ * (tanggal 10 s/d akhir bulan). Siswa yang mulai bulan berikutnya tidak ditagih.
+ */
+export function prorateAmount(amount: number, period: string, startDate?: string | null) {
+  if (!startDate) return amount;
+  const start = startDate.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return amount;
+
+  const total = daysInMonth(period);
+  const monthStart = `${period}-01`;
+  const monthEnd = `${period}-${String(total).padStart(2, "0")}`;
+
+  if (start <= monthStart) return amount;
+  if (start > monthEnd) return 0;
+
+  const startDay = Number(start.slice(8, 10));
+  const remaining = total - startDay + 1;
+  return Math.round((amount * remaining) / total);
+}
+
 export function buildMonthlyDrafts(
   students: StudentRow[],
   plans: PlanRow[],
   planUsage: Map<string, number>,
-  existingIds: Set<string>
+  existingIds: Set<string>,
+  options: { period: string; prorate?: boolean } = { period: "" }
 ) {
   const planById = new Map(plans.map((p) => [p.id, p]));
   const drafts: MonthlyDraft[] = [];
@@ -60,14 +106,14 @@ export function buildMonthlyDrafts(
     }
 
     let amount = Number(s.fee_amount) || 0;
-    let description = "Les Bulanan";
+    const parts: string[] = ["Les Bulanan"];
 
     if (plan) {
-      description += ` — ${plan.name}`;
+      parts.push(`— ${plan.name}`);
       if (plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL") {
         const members = planUsage.get(plan.id) ?? 1;
         amount = splitShare(Number(plan.amount) || amount, members);
-        description += ` (patungan ${members} anak)`;
+        parts.push(`(patungan ${members} anak)`);
       } else {
         amount = Number(plan.amount) || amount;
       }
@@ -83,7 +129,79 @@ export function buildMonthlyDrafts(
       continue;
     }
 
-    drafts.push({ student_id: s.id, student_name: s.name, amount, description });
+    if (options.prorate && options.period) {
+      const beforeProrate = amount;
+      const prorated = prorateAmount(amount, options.period, s.start_date);
+      if (prorated <= 0) {
+        skipped.noFee.push({ student: s.name, reason: "mulai bulan depan" });
+        continue;
+      }
+      if (prorated !== amount) {
+        amount = prorated;
+        parts.push(`(prorate ${formatRupiah(prorated)} dari ${formatRupiah(beforeProrate)})`);
+      }
+    }
+
+    const discount = Number(s.discount_amount) || 0;
+    if (discount > 0) {
+      amount = applyDiscount(amount, discount);
+      parts.push(`· potongan ${formatRupiah(discount)}`);
+    }
+
+    if (amount <= 0) {
+      skipped.noFee.push({ student: s.name, reason: "tertutup potongan" });
+      continue;
+    }
+
+    drafts.push({ student_id: s.id, student_name: s.name, amount, description: parts.join(" ") });
+  }
+
+  return { drafts, skipped };
+}
+
+/**
+ * Tagihan per pertemuan dari absensi. `billableCounts` berisi jumlah absensi
+ * yang belum pernah ditagih untuk tiap siswa pada periode ini.
+ */
+export function buildPerSessionDrafts(
+  students: StudentRow[],
+  plans: PlanRow[],
+  billableCounts: Map<string, number>
+) {
+  const planById = new Map(plans.map((p) => [p.id, p]));
+  const drafts: PerSessionDraft[] = [];
+  const skipped: DraftNote[] = [];
+
+  for (const s of students) {
+    const count = billableCounts.get(s.id) ?? 0;
+    if (count <= 0) continue;
+
+    const plan = s.pricing_plan_id ? planById.get(s.pricing_plan_id) ?? null : null;
+    const billingType = plan?.billing_type ?? s.fee_type ?? "MONTHLY";
+    if (billingType !== "PER_SESSION") continue;
+
+    const unit = Number(plan?.amount) || Number(s.fee_amount) || 0;
+    if (unit <= 0) {
+      skipped.push({ student: s.name, reason: "tarif per sesi belum diisi" });
+      continue;
+    }
+
+    const gross = unit * count;
+    const discount = Number(s.discount_amount) || 0;
+    const amount = applyDiscount(gross, discount);
+
+    let description = `Les per sesi — ${count} pertemuan × ${formatRupiah(unit)}`;
+    if (plan) description += ` (${plan.name})`;
+    if (discount > 0) description += ` · potongan ${formatRupiah(discount)}`;
+
+    drafts.push({
+      student_id: s.id,
+      student_name: s.name,
+      amount,
+      description,
+      quantity: count,
+      unit_amount: unit,
+    });
   }
 
   return { drafts, skipped };

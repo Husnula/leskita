@@ -27,7 +27,7 @@ export default function SettingsPage() {
   const [profileData, setProfileData] = useState({ name: "", avatar_url: "" });
   const [tenantData, setTenantData] = useState({ workspace_name: "" });
   const [billing, setBilling] = useState<{ sub: SubscriptionInfo; quota: QuotaInfo; planPrice: number } | null>(null);
-  const [settingsData, setSettingsData] = useState({ phone: "", payment_instructions: "", default_fee_amount: "", default_due_day: "10", whatsapp_template: "" });
+  const [settingsData, setSettingsData] = useState({ phone: "", payment_instructions: "", default_fee_amount: "", default_due_day: "10", whatsapp_template: "", prorate_first_month: false });
   const fetchSettings = useCallback(async () => {
     try {
       setLoading(true);
@@ -45,8 +45,8 @@ export default function SettingsPage() {
           const { count: totalStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', profile.tenant_id);
           setBilling({ sub, quota: getQuotaInfo(totalStudents ?? 0, sub.quotaLimit), planPrice: Number(profile.tenants.plan?.monthly_price) || 0 });
         }
-        const { data: ts } = await supabase.from('teacher_settings').select('*').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { phone: string | null; payment_instructions: string | null; default_fee_amount: number | null; default_due_day: number | null; whatsapp_template: string | null } | null };
-        if (ts) setSettingsData({ phone: ts.phone ?? "", payment_instructions: ts.payment_instructions ?? "", default_fee_amount: ts.default_fee_amount != null ? String(ts.default_fee_amount) : "", default_due_day: ts.default_due_day != null ? String(ts.default_due_day) : "10", whatsapp_template: ts.whatsapp_template ?? "" });
+        const { data: ts } = await supabase.from('teacher_settings').select('*').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { phone: string | null; payment_instructions: string | null; default_fee_amount: number | null; default_due_day: number | null; whatsapp_template: string | null; prorate_first_month: boolean | null } | null };
+        if (ts) setSettingsData({ phone: ts.phone ?? "", payment_instructions: ts.payment_instructions ?? "", default_fee_amount: ts.default_fee_amount != null ? String(ts.default_fee_amount) : "", default_due_day: ts.default_due_day != null ? String(ts.default_due_day) : "10", whatsapp_template: ts.whatsapp_template ?? "", prorate_first_month: Boolean(ts.prorate_first_month) });
       }
     } catch (e) { console.error(e); } finally { setLoading(false); }
   }, []);
@@ -89,14 +89,20 @@ export default function SettingsPage() {
         toast("Workspace diperbarui!", "success");
       }
       if (activeTab === "payment" && tenantId) {
-        const payload = { tenant_id: tenantId, teacher_name: profileData.name || "Guru", workspace_name: tenantData.workspace_name || "Workspace", phone: settingsData.phone || null, payment_instructions: settingsData.payment_instructions || null, default_fee_amount: settingsData.default_fee_amount ? Number(settingsData.default_fee_amount) : null, default_due_day: Number(settingsData.default_due_day) || 10, whatsapp_template: settingsData.whatsapp_template || null };
+        const payload: Record<string, unknown> = { tenant_id: tenantId, teacher_name: profileData.name || "Guru", workspace_name: tenantData.workspace_name || "Workspace", phone: settingsData.phone || null, payment_instructions: settingsData.payment_instructions || null, default_fee_amount: settingsData.default_fee_amount ? Number(settingsData.default_fee_amount) : null, default_due_day: Number(settingsData.default_due_day) || 10, whatsapp_template: settingsData.whatsapp_template || null, prorate_first_month: Boolean(settingsData.prorate_first_month) };
         const { data: existing } = await supabase.from('teacher_settings').select('id').eq('tenant_id', tenantId).maybeSingle() as { data: { id: string } | null };
-        if (existing) {
-          const { error } = await supabase.from('teacher_settings').update(payload as never).eq('tenant_id', tenantId);
-          if (error) throw error;
-        } else {
-          const { error } = await supabase.from('teacher_settings').insert(payload as never);
-          if (error) throw error;
+        const write = async (data: Record<string, unknown>) => existing
+          ? supabase.from('teacher_settings').update(data as never).eq('tenant_id', tenantId)
+          : supabase.from('teacher_settings').insert(data as never);
+
+        const { error } = await write(payload);
+        if (error) {
+          // Kolom prorate_first_month baru ada setelah migrasi 011.
+          if (!error.message.includes("prorate_first_month")) throw error;
+          const fallback = { ...payload };
+          delete fallback.prorate_first_month;
+          const retry = await write(fallback);
+          if (retry.error) throw retry.error;
         }
         toast("Pengaturan pembayaran & WA disimpan!", "success");
       }

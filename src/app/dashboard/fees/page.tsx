@@ -19,9 +19,12 @@ type GenNote = { student: string; reason: string };
 type GenSummary = {
   created: number;
   total: number;
+  monthlyCreated?: number;
+  monthlyTotal?: number;
   period?: string;
   dueDate?: string;
   skipped: { perSession: GenNote[]; noFee: GenNote[]; existing: GenNote[] };
+  perSession?: { ready: boolean; created: number; students: number; units: number; total: number; skipped: GenNote[] };
 };
 export default function FeesPage() {
   const { toast, confirm } = useFeedback();
@@ -161,23 +164,46 @@ export default function FeesPage() {
             </div>
             <button onClick={() => setGenSummary(null)} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400 shrink-0"><i className="ti ti-x" /></button>
           </div>
-          {(genSummary.skipped.perSession.length > 0 || genSummary.skipped.noFee.length > 0 || genSummary.skipped.existing.length > 0) && (
-            <div className="mt-4 grid gap-2 sm:grid-cols-3">
-              {[
-                { key: "noFee", label: "Tarif belum diisi", tone: "warning", notes: genSummary.skipped.noFee },
-                { key: "perSession", label: "Per sesi (ditagih dari absensi)", tone: "brand", notes: genSummary.skipped.perSession },
-                { key: "existing", label: "Sudah punya tagihan", tone: "slate", notes: genSummary.skipped.existing },
-              ].map((group) => group.notes.length === 0 ? null : (
-                <div key={group.key} className={`rounded-xl border p-3 ${group.tone === "warning" ? "border-warning-200 bg-warning-50/60" : group.tone === "brand" ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50"}`}>
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">{group.label} ({group.notes.length})</div>
-                  <div className="mt-1 text-xs text-slate-700 leading-relaxed">
-                    {group.notes.slice(0, 5).map(n => n.student).join(", ")}
-                    {group.notes.length > 5 && ` +${group.notes.length - 5} lainnya`}
-                  </div>
+
+          {genSummary.created > 0 && (
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-slate-600"><i className="ti ti-calendar-month" /> Tagihan bulanan</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{genSummary.monthlyCreated ?? 0} tagihan</div>
+                <div className="text-xs text-slate-500">{formatRupiah(genSummary.monthlyTotal ?? genSummary.total)}</div>
+              </div>
+              <div className={`rounded-xl border p-3 ${genSummary.perSession?.created ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50"}`}>
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-slate-600"><i className="ti ti-repeat" /> Tagihan per sesi</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{genSummary.perSession?.created ?? 0} tagihan</div>
+                <div className="text-xs text-slate-500">
+                  {genSummary.perSession?.units ?? 0} pertemuan · {formatRupiah(genSummary.perSession?.total ?? 0)}
                 </div>
-              ))}
+              </div>
             </div>
           )}
+
+          {(() => {
+            const groups = [
+              { key: "noFee", label: "Tarif belum diisi", tone: "warning", notes: genSummary.skipped.noFee },
+              { key: "perSession", label: "Per sesi (ditagih dari absensi)", tone: "brand", notes: genSummary.skipped.perSession },
+              { key: "existing", label: "Sudah punya tagihan", tone: "slate", notes: genSummary.skipped.existing },
+              { key: "attendance", label: "Absensi belum bisa ditagih", tone: "danger", notes: genSummary.perSession?.skipped ?? [] },
+            ].filter(g => g.notes.length > 0);
+            if (groups.length === 0) return null;
+            return (
+              <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                {groups.map((group) => (
+                  <div key={group.key} className={`rounded-xl border p-3 ${group.tone === "warning" ? "border-warning-200 bg-warning-50/60" : group.tone === "brand" ? "border-brand-200 bg-brand-50/60" : group.tone === "danger" ? "border-danger-200 bg-danger-50/60" : "border-slate-200 bg-slate-50"}`}>
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">{group.label} ({group.notes.length})</div>
+                    <div className="mt-1 text-xs text-slate-700 leading-relaxed">
+                      {group.notes.slice(0, 5).map(n => n.student).join(", ")}
+                      {group.notes.length > 5 && ` +${group.notes.length - 5} lainnya`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
