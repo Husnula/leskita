@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher } from "@/lib/api-auth";
 
+export const runtime = "edge";
+
 export async function GET(request: Request) {
   const db = getAdminClient();
   if (!db) return NextResponse.json({ message: "Koneksi server belum tersedia." }, { status: 500 });
