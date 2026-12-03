@@ -22,7 +22,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [dynamicCmdItems, setDynamicCmdItems] = useState<{ label: string; href: string; keywords?: string }[]>([]);
   const router = useRouter();
   const pathname = usePathname();
-  const fetchNotifs = useCallback(async (tenantId: string) => {
+  const fetchNotifs = useCallback(async (tenantId: string, userId: string) => {
     const items: NotifItem[] = [];
     const { data: tenant } = await supabase
       .from('tenants')
@@ -59,8 +59,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       }
     }
     items.sort((a,b)=> new Date(b.time).getTime() - new Date(a.time).getTime());
-    setNotifs(items.slice(0,10));
-    setNotifCount(items.length);
+    let readKeys: string[] = [];
+    try { readKeys = JSON.parse(localStorage.getItem('leskita:notifs:' + userId + ':' + tenantId) || '[]'); } catch { /* Storage may be unavailable. */ }
+    const unread = items.filter(n => !readKeys.includes(n.id + ':' + n.title + ':' + n.desc));
+    setNotifs(unread.slice(0,10));
+    setNotifCount(unread.length);
   }, []);
   useEffect(() => {
     const checkSession = async () => {
@@ -82,7 +85,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       if (profile.tenants && profile.role !== 'ADMIN') setTenantSub(getSubscriptionInfo({ ...profile.tenants, status: profile.tenants.status || '' }));
       if (profile.role === 'ADMIN' && pathname === '/dashboard') router.push('/dashboard/admin');
       if (profile.role !== 'ADMIN' && profile.tenant_id) {
-        fetchNotifs(profile.tenant_id);
+        fetchNotifs(profile.tenant_id, session.user.id);
         const { data: studs } = await supabase.from('students').select('id, name').eq('tenant_id', profile.tenant_id).limit(20) as { data: { id: string; name: string }[] | null };
         setDynamicCmdItems((studs ?? []).map(s=>({ label: s.name, href: `/dashboard/students`, keywords: s.name })));
       }
@@ -97,13 +100,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       const { data: profile } = await supabase.from('profiles').select('tenant_id').eq('id', user.id).single() as { data: { tenant_id: string } | null };
       if (profile?.tenant_id) {
         channel = supabase.channel(`rk-${profile.tenant_id}`)
-          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'students', filter: `tenant_id=eq.${profile.tenant_id}` }, () => { setNotifCount(c=>c+1); fetchNotifs(profile.tenant_id); })
-          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'fees', filter: `tenant_id=eq.${profile.tenant_id}` }, () => { setNotifCount(c=>c+1); fetchNotifs(profile.tenant_id); })
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'students', filter: `tenant_id=eq.${profile.tenant_id}` }, () => { fetchNotifs(profile.tenant_id, user.id); })
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'fees', filter: `tenant_id=eq.${profile.tenant_id}` }, () => { fetchNotifs(profile.tenant_id, user.id); })
           .subscribe();
       }
     })();
     return () => { if (channel) supabase.removeChannel(channel); };
   }, [user, role, fetchNotifs]);
+  const markNotifsRead = async () => {
+    if (!user) return;
+    const { data: profile } = await supabase.from('profiles').select('tenant_id').eq('id', user.id).single() as { data: { tenant_id: string } | null };
+    if (!profile) return;
+    try {
+      const key = 'leskita:notifs:' + user.id + ':' + profile.tenant_id;
+      const previous: string[] = JSON.parse(localStorage.getItem(key) || '[]');
+      localStorage.setItem(key, JSON.stringify([...new Set([...previous, ...notifs.map(n => n.id + ':' + n.title + ':' + n.desc)])]));
+      setNotifs([]); setNotifCount(0); setNotifOpen(false);
+    } catch { /* Keep unread notifications when persistence fails. */ }
+  };
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') { e.preventDefault(); setCmdOpen(v=>!v); } };
@@ -243,8 +257,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <div className="relative">
               <button onClick={()=>setNotifOpen(v=>!v)} className="w-10 h-10 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 relative"><i className="ti ti-bell text-[22px]" />{notifCount > 0 && <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-danger-500 border-2 border-white rounded-full" />}</button>
               {notifOpen && (
-                <div className="absolute right-0 top-12 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
-                  <div className="px-4 py-3 border-b border-slate-100 flex justify-between items-center bg-slate-50/50"><span className="text-sm font-bold text-slate-800">Notifikasi</span><button onClick={()=>{setNotifCount(0); setNotifOpen(false);}} className="text-xs font-bold text-brand-600">Tandai dibaca</button></div>
+                <div className="fixed inset-x-4 top-[72px] md:absolute md:inset-x-auto md:right-0 md:top-12 md:w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
+                  <div className="px-4 py-3 border-b border-slate-100 flex justify-between items-center bg-slate-50/50"><span className="text-sm font-bold text-slate-800">Notifikasi</span><button onClick={markNotifsRead} className="text-xs font-bold text-brand-600">Tandai dibaca</button></div>
                   <div className="max-h-80 overflow-y-auto">
                     {notifs.length===0 ? <p className="text-sm text-slate-500 text-center py-10">Tidak ada notifikasi.</p> : notifs.map(n=>(
                       <div key={n.id} className="px-4 py-3 border-b border-slate-100 last:border-0 hover:bg-slate-50">

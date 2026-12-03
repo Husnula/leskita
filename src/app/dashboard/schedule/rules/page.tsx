@@ -14,6 +14,7 @@ export default function ScheduleRulesPage() {
   const [students, setStudents] = useState<StudentOpt[]>([]);
   const [classes, setClasses] = useState<ClassOpt[]>([]);
   const [tenantId, setTenantId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [isOpen, setIsOpen] = useState(false);
   const [form, setForm] = useState({ student_id: "", class_id: "", subject: "", day_of_week: 1, start_time: "14:00", duration_minutes: 90, location: "" });
@@ -28,8 +29,13 @@ export default function ScheduleRulesPage() {
     setStudents(studs ?? []);
     const { data: cls } = await supabase.from('classes').select('id, name, subject, duration_minutes, location').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE').eq('class_type', 'GROUP') as { data: ClassOpt[] | null };
     setClasses(cls ?? []);
-    const { data: r } = await supabase.from('schedule_rules').select('*, students(name), classes(name)').eq('tenant_id', profile.tenant_id).order('day_of_week') as { data: Rule[] | null };
-    setRules(r ?? []); setLoading(false);
+    try {
+      const response = await fetch('/api/schedule-rules', { headers: { Authorization: 'Bearer ' + session.access_token } });
+      const result = await response.json();
+      if (!response.ok || !result.ready) { setLoadError(result.message || "Jadwal gagal dimuat."); setRules([]); }
+      else { setLoadError(""); setRules(result.rules ?? []); }
+    } catch { setLoadError("Jadwal gagal dimuat. Periksa koneksi lalu coba lagi."); }
+    finally { setLoading(false); }
   }, []);
   useEffect(() => { fetchAll(); }, [fetchAll]);
   const handleSubmit = async (e: React.FormEvent) => {
@@ -80,15 +86,16 @@ export default function ScheduleRulesPage() {
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Jadwal Rutin</h1><p className="text-sm text-slate-500 mt-1">Rule mingguan → generate sesi otomatis.</p></div>
-        <div className="flex gap-3"><button onClick={generateWeek} disabled={generating} className="px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-sm font-semibold flex items-center gap-2 disabled:opacity-50"><i className={`ti ${generating?'ti-loader-2 animate-spin':'ti-calendar-plus'}`} />Generate Minggu Ini</button><button onClick={()=>setIsOpen(true)} className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center gap-2"><i className="ti ti-plus" />Tambah Rule</button></div>
+        <div className="flex flex-col sm:flex-row gap-3"><button onClick={generateWeek} disabled={generating || loading || !!loadError} className="px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-sm font-semibold flex items-center gap-2 disabled:opacity-50"><i className={`ti ${generating?'ti-loader-2 animate-spin':'ti-calendar-plus'}`} />Generate Minggu Ini</button><button disabled={loading || !!loadError} onClick={()=>setIsOpen(true)} className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center gap-2"><i className="ti ti-plus" />Tambah Rule</button></div>
       </div>
+      {loadError && <div role="alert" className="rounded-2xl border border-warning-200 bg-warning-50 p-4 text-sm text-slate-700">{loadError}<button onClick={fetchAll} className="block mt-2 font-semibold text-brand-700">Coba lagi</button></div>}
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[800px]">
+          <table className={`w-full text-left border-collapse ${rules.length ? "min-w-[800px]" : ""}`}>
             <thead><tr className="border-b border-slate-100 bg-slate-50/50">{["Hari","Jam","Mapel","Siswa / Kelas","Lokasi","Aktif",""].map(h=><th key={h} className="px-6 py-4 text-[11px] font-bold uppercase text-slate-400">{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? <tr><td colSpan={7} className="px-6 py-8"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td></tr>
-              : rules.length===0 ? <tr><td colSpan={7} className="py-20 text-center"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-slate-100"><i className="ti ti-repeat text-3xl text-slate-300" /></div><p className="text-sm text-slate-500">Belum ada rule. Atur jadwal tetap mingguan.</p></td></tr>
+              : loadError ? <tr><td colSpan={7} className="p-6 text-sm text-slate-500 text-center">Jadwal belum dapat ditampilkan.</td></tr> : rules.length===0 ? <tr><td colSpan={7} className="py-20 text-center"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-slate-100"><i className="ti ti-repeat text-3xl text-slate-300" /></div><p className="text-sm text-slate-500">Belum ada rule. Atur jadwal tetap mingguan.</p></td></tr>
               : rules.map(r=>(
                 <tr key={r.id} className="hover:bg-slate-50">
                   <td className="px-6 py-4 text-sm font-bold text-slate-800">{DAYS[r.day_of_week]}</td>
