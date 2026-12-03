@@ -66,7 +66,7 @@ export default function ClassesPage() {
                   <td className="px-6 py-4 text-sm text-slate-600">{c.duration_minutes} menit</td>
                   <td className="px-6 py-4 text-sm font-semibold text-slate-800">Rp {Number(c.default_fee_amount).toLocaleString('id-ID')}</td>
                   <td className="px-6 py-4 text-sm text-slate-600">{c.location ?? '-'}</td>
-                  <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100"><button onClick={()=>openEdit(c)} className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300"><i className="ti ti-pencil" /></button><button onClick={()=>handleDelete(c.id)} className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center"><i className="ti ti-trash" /></button></div></td>
+                  <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1.5"><button onClick={()=>openEdit(c)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300 hover:text-brand-600"><i className="ti ti-pencil" /></button><button onClick={()=>handleDelete(c.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50"><i className="ti ti-trash" /></button></div></td>
                 </tr>
               ))}
             </tbody>

@@ -20,7 +20,7 @@ const inputClass =
 const emptyForm = {
   name: "",
   billing_type: "MONTHLY" as BillingType,
-  amount: 0,
+  amount: "" as string,
   sessions_included: "" as string,
   applies_to: "ANY" as AppliesTo,
   group_billing: "PER_STUDENT" as GroupBilling,
@@ -69,7 +69,21 @@ export default function PricingPage() {
     setForm({
       name: p.name,
       billing_type: p.billing_type,
-      amount: Number(p.amount) || 0,
+      amount: p.amount != null ? String(p.amount) : "",
+      sessions_included: p.sessions_included ? String(p.sessions_included) : "",
+      applies_to: p.applies_to,
+      group_billing: p.group_billing,
+      is_active: p.is_active,
+    });
+    setIsOpen(true);
+  };
+
+  const openDuplicate = (p: PricingPlan) => {
+    setEditingId(null);
+    setForm({
+      name: `${p.name} (Salinan)`,
+      billing_type: p.billing_type,
+      amount: p.amount != null ? String(p.amount) : "",
       sessions_included: p.sessions_included ? String(p.sessions_included) : "",
       applies_to: p.applies_to,
       group_billing: p.group_billing,
@@ -218,9 +232,12 @@ export default function PricingPage() {
                       </button>
                     </td>
                     <td className="px-6 py-4">
-                      <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex justify-end gap-1.5">
                         <button onClick={() => openEdit(p)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-600 flex items-center justify-center hover:border-brand-300 hover:text-brand-600">
                           <i className="ti ti-pencil text-base" />
+                        </button>
+                        <button onClick={() => openDuplicate(p)} title="Duplikat" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-600 flex items-center justify-center hover:border-brand-300 hover:text-brand-600">
+                          <i className="ti ti-copy text-base" />
                         </button>
                         <button onClick={() => handleDelete(p)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50">
                           <i className="ti ti-trash text-base" />
@@ -259,10 +276,10 @@ export default function PricingPage() {
                 <i className="ti ti-x" />
               </button>
             </div>
-            <form onSubmit={handleSubmit} className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 overflow-y-auto">
+            <form noValidate onSubmit={handleSubmit} className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 overflow-y-auto">
               <div className="sm:col-span-2 flex flex-col gap-2">
                 <label className="text-sm font-semibold text-slate-700">Nama Tarif *</label>
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} placeholder="Privat SMA — 1x/minggu" required />
+                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} placeholder="Privat SMA — 1x/minggu" />
               </div>
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-semibold text-slate-700">Jenis Penagihan</label>
@@ -275,7 +292,7 @@ export default function PricingPage() {
                 <label className="text-sm font-semibold text-slate-700">
                   Nominal (Rp) {form.billing_type === "PER_SESSION" ? "per sesi" : "per bulan"}
                 </label>
-                <input type="number" min={0} value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} className={inputClass} />
+                <input type="number" min={0} placeholder="150000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className={inputClass} />
               </div>
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-semibold text-slate-700">Jumlah Sesi (opsional)</label>

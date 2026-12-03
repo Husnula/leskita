@@ -260,9 +260,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <button onClick={handleLogout} className="flex md:hidden w-8 h-8 rounded-full bg-slate-200 items-center justify-center text-[13px] font-bold text-slate-600 border border-slate-300 ml-1">{user?.email?.charAt(0).toUpperCase() || 'U'}</button>
           </div>
         </header>
-        <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-8 md:pb-8 relative">
-          <div className="absolute inset-0 pointer-events-none opacity-[0.02]" style={{ backgroundImage: 'radial-gradient(circle at 2px 2px, black 1px, transparent 0)', backgroundSize: '24px 24px' }} />
-          <div className="relative z-10 max-w-7xl mx-auto h-full animate-fade-in-up">
+        <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-8 md:pb-8">
+          <div className="max-w-7xl mx-auto">
             {role !== 'ADMIN' && tenantStatus === 'SUSPENDED' && (
               <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-danger-200 bg-danger-50 px-5 py-4 text-danger-800">
                 <div className="flex items-start gap-3">
