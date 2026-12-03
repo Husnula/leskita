@@ -156,6 +156,77 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const supabaseAdmin = getAdminClient();
+  if (!supabaseAdmin) {
+    return NextResponse.json({ success: false, message: "SUPABASE_SERVICE_ROLE_KEY belum diset di environment server." }, { status: 500 });
+  }
+
+  const auth = await requireAdmin(request, supabaseAdmin);
+  if ("error" in auth) return auth.error;
+
+  try {
+    const body = await request.json();
+    const {
+      tenantId,
+      planId,
+      status,
+      endDate,
+      teacherPhone,
+      extraStudents,
+      adminNote,
+    } = body as {
+      tenantId?: string;
+      planId?: string | null;
+      status?: string;
+      endDate?: string | null;
+      teacherPhone?: string;
+      extraStudents?: number;
+      adminNote?: string;
+    };
+
+    if (!tenantId) {
+      return NextResponse.json({ success: false, message: "tenantId wajib diisi." }, { status: 400 });
+    }
+    if (!status || !["TRIAL", "ACTIVE", "SUSPENDED"].includes(status)) {
+      return NextResponse.json({ success: false, message: "Status akun tidak valid." }, { status: 400 });
+    }
+
+    // Tanggal dari <input type="date"> adalah tanggal WIB, jadi pakai offset +07:00
+    // (edge runtime berjalan di UTC, jangan andalkan timezone server).
+    const endIso = endDate ? new Date(`${endDate}T23:59:59+07:00`).toISOString() : null;
+    if (endDate && Number.isNaN(new Date(endIso as string).getTime())) {
+      return NextResponse.json({ success: false, message: "Tanggal berakhir tidak valid." }, { status: 400 });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("tenants")
+      .update({
+        plan_id: planId || null,
+        status,
+        teacher_phone: teacherPhone?.trim() || null,
+        extra_students: Number(extraStudents) || 0,
+        admin_note: adminNote?.trim() || null,
+        ...(status === "TRIAL" ? { trial_end: endIso } : { subscription_end: endIso }),
+      })
+      .eq("id", tenantId)
+      .select("id")
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) {
+      return NextResponse.json({ success: false, message: "Tenant tidak ditemukan." }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true, message: "Langganan dan akun guru diperbarui." });
+  } catch (error: unknown) {
+    return NextResponse.json(
+      { success: false, message: (error as Error).message || "Terjadi kesalahan saat memperbarui akun." },
+      { status: 500 }
+    );
+  }
+}
+
 export async function DELETE(request: Request) {
   const supabaseAdmin = getAdminClient();
   if (!supabaseAdmin) {

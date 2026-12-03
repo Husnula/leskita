@@ -32,10 +32,16 @@ function getExpiryInfo(t: TenantRow) {
   return { rawEnd, daysLeft, isExpired, isExpiringSoon };
 }
 
+function toDateInputValue(d: Date) {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 function addMonthsToDateStr(baseIso: string | null, months: number) {
   const base = baseIso && new Date(baseIso).getTime() > Date.now() ? new Date(baseIso) : new Date();
   base.setMonth(base.getMonth() + months);
-  return base.toISOString().slice(0, 10);
+  // Pakai tanggal lokal (WIB), bukan toISOString() yang bisa mundur 1 hari sebelum 07:00 WIB.
+  return toDateInputValue(base);
 }
 
 function buildFollowupWaLink(t: TenantRow) {
@@ -145,29 +151,29 @@ export default function AdminTeachers() {
     e.preventDefault();
     if (!selectedTenant) return;
 
-    const endIso = editForm.end_date ? new Date(`${editForm.end_date}T23:59:59`).toISOString() : null;
-    const updatePayload: Record<string, unknown> = {
-      plan_id: editForm.plan_id === "" ? null : editForm.plan_id,
-      status: editForm.status,
-      teacher_phone: editForm.teacher_phone.trim() || null,
-      extra_students: Number(editForm.extra_students) || 0,
-      admin_note: editForm.admin_note.trim() || null,
-    };
-
-    if (editForm.status === "TRIAL") {
-      updatePayload.trial_end = endIso;
-    } else {
-      updatePayload.subscription_end = endIso;
-    }
-
     setIsSubmitting(true);
     try {
-      const { error } = await supabase
-        .from("tenants")
-        .update(updatePayload as never)
-        .eq("id", selectedTenant.id);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
+      const res = await fetch("/api/admin/tenants", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          tenantId: selectedTenant.id,
+          planId: editForm.plan_id === "" ? null : editForm.plan_id,
+          status: editForm.status,
+          endDate: editForm.end_date || null,
+          teacherPhone: editForm.teacher_phone,
+          extraStudents: Number(editForm.extra_students) || 0,
+          adminNote: editForm.admin_note,
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.message || "Gagal memperbarui akun.");
 
-      if (error) throw error;
       setIsEditModalOpen(false);
       toast("Langganan dan akun guru diperbarui.", "success");
       fetchTenants();
