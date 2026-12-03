@@ -99,6 +99,7 @@ export default function SettingsPage() {
         if (error) {
           // Kolom prorate_first_month baru ada setelah migrasi 011.
           if (!error.message.includes("prorate_first_month")) throw error;
+          if (settingsData.prorate_first_month) throw new Error("Jalankan migrasi 011_faseC_billing.sql untuk mengaktifkan prorata.");
           const fallback = { ...payload };
           delete fallback.prorate_first_month;
           const retry = await write(fallback);
@@ -157,7 +158,7 @@ export default function SettingsPage() {
           )}
           {activeTab === 'payment' && (
             <div className="flex flex-col h-full">
-              <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50"><h3 className="text-lg font-bold text-slate-800">Pembayaran & WA</h3><p className="text-sm text-slate-500">Instruksi bayar, default tagihan, template WA.</p></div>
+              <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50"><label className="flex items-start gap-3 rounded-xl border border-slate-200 p-4"><input type="checkbox" checked={settingsData.prorate_first_month} onChange={e=>setSettingsData({...settingsData,prorate_first_month:e.target.checked})} /><span className="text-sm text-slate-700">Prorata bulan pertama<span className="block text-xs text-slate-500">Tagihan bulanan baru dihitung dari tanggal mulai belajar sampai akhir bulan. Isi tanggal mulai di menu Siswa.</span></span></label><h3 className="text-lg font-bold text-slate-800">Pembayaran & WA</h3><p className="text-sm text-slate-500">Instruksi bayar, default tagihan, template WA.</p></div>
               <div className="p-6 sm:p-8 flex flex-col gap-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 max-w-2xl">
                   <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">No. HP Guru</label><input value={settingsData.phone} onChange={e=>setSettingsData({ ...settingsData, phone: e.target.value })} className={inputClass} placeholder="0812xxxx" /></div>

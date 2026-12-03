@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
 import 'dayjs/locale/id';
@@ -9,12 +10,14 @@ const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 round
 function FormField({ label, required, children, span2 }: { label: string; required?: boolean; children: React.ReactNode; span2?: boolean }) {
   return <div className={`flex flex-col gap-2 ${span2 ? 'col-span-2' : ''}`}><label className="text-sm font-semibold text-slate-700">{label}{required && <span className="text-danger-500 ml-1">*</span>}</label>{children}</div>;
 }
-type SessionRow = { id: string; start_at: string; duration_minutes: number; subject: string; location: string | null; status: string; student_id: string | null; students: { name: string } | null };
+type SessionRow = { id: string; start_at: string; duration_minutes: number; subject: string; location: string | null; status: string; student_id: string | null; class_id: string | null; students: { name: string } | null; classes: { name: string } | null };
 type StudentOpt = { id: string; name: string; subject: string | null };
+type ClassOpt = { id: string; name: string; subject: string; duration_minutes: number; location: string | null };
 export default function SchedulePage() {
   const { toast, confirm } = useFeedback();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [students, setStudents] = useState<StudentOpt[]>([]);
+  const [classes, setClasses] = useState<ClassOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [currentDate, setCurrentDate] = useState(dayjs());
@@ -22,7 +25,7 @@ export default function SchedulePage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formData, setFormData] = useState({ student_id: "", start_time: "14:00", duration_minutes: 90, subject: "", location: "" });
+  const [formData, setFormData] = useState({ student_id: "", class_id: "", start_time: "14:00", duration_minutes: 90, subject: "", location: "" });
   const fetchData = useCallback(async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -32,6 +35,8 @@ export default function SchedulePage() {
         setTenantId(profile.tenant_id);
         const { data: studentsData } = await supabase.from('students').select('id, name, subject').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE');
         if (studentsData) setStudents(studentsData as StudentOpt[]);
+        const { data: classesData } = await supabase.from('classes').select('id, name, subject, duration_minutes, location').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE').eq('class_type', 'GROUP');
+        if (classesData) setClasses(classesData as ClassOpt[]);
       }
     } catch (e) { console.error(e); } finally { setLoading(false); }
   }, []);
@@ -41,7 +46,7 @@ export default function SchedulePage() {
     setLoading(true);
     const startOfDay = selectedDate.startOf('day').toISOString();
     const endOfDay = selectedDate.endOf('day').toISOString();
-    const { data } = await supabase.from('sessions').select('*, students(name)').eq('tenant_id', tenantId).gte('start_at', startOfDay).lte('start_at', endOfDay).order('start_at') as { data: SessionRow[] | null };
+    const { data } = await supabase.from('sessions').select('*, students(name), classes(name)').eq('tenant_id', tenantId).gte('start_at', startOfDay).lte('start_at', endOfDay).order('start_at') as { data: SessionRow[] | null };
     setSessions(data ?? []);
     setLoading(false);
   }, [tenantId, selectedDate]);
@@ -50,7 +55,10 @@ export default function SchedulePage() {
     const { name, value } = e.target;
     if (name === 'student_id') {
       const st = students.find(s => s.id === value);
-      setFormData(prev => ({ ...prev, student_id: value, subject: st?.subject ?? prev.subject }));
+      setFormData(prev => ({ ...prev, student_id: value, class_id: "", subject: st?.subject ?? prev.subject }));
+    } else if (name === 'class_id') {
+      const cl = classes.find(c => c.id === value);
+      setFormData(prev => ({ ...prev, class_id: value, student_id: "", subject: cl?.subject ?? prev.subject, duration_minutes: cl?.duration_minutes ?? prev.duration_minutes, location: cl?.location ?? prev.location }));
     } else setFormData(prev => ({ ...prev, [name]: value }));
   };
   const hasOverlap = (newStart: Date, newEnd: Date) => {
@@ -61,17 +69,17 @@ export default function SchedulePage() {
       return newStart < sEnd && newEnd > sStart;
     });
   };
-  const openAdd = () => { setEditingId(null); setFormData({ student_id: "", start_time: "14:00", duration_minutes: 90, subject: "", location: "" }); setIsModalOpen(true); };
+  const openAdd = () => { setEditingId(null); setFormData({ student_id: "", class_id: "", start_time: "14:00", duration_minutes: 90, subject: "", location: "" }); setIsModalOpen(true); };
   const openEdit = (s: SessionRow) => {
     setEditingId(s.id);
     const d = dayjs(s.start_at);
-    setFormData({ student_id: s.student_id ?? "", subject: s.subject, start_time: d.format('HH:mm'), duration_minutes: s.duration_minutes, location: s.location ?? "" });
+    setFormData({ student_id: s.student_id ?? "", class_id: s.class_id ?? "", subject: s.subject, start_time: d.format('HH:mm'), duration_minutes: s.duration_minutes, location: s.location ?? "" });
     setIsModalOpen(true);
   };
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
-    if (!formData.student_id) return toast("Pilih siswa.", "error");
+    if (!formData.student_id && !formData.class_id) return toast("Pilih siswa atau kelas.", "error");
     const startDateTime = selectedDate.format('YYYY-MM-DD') + 'T' + formData.start_time + ':00';
     const newStart = new Date(startDateTime);
     const newEnd = new Date(newStart.getTime() + Number(formData.duration_minutes) * 60000);
@@ -79,10 +87,10 @@ export default function SchedulePage() {
     setIsSubmitting(true);
     try {
       if (editingId) {
-        const { error } = await supabase.from('sessions').update({ student_id: formData.student_id, start_at: newStart.toISOString(), duration_minutes: Number(formData.duration_minutes), subject: formData.subject, location: formData.location || null } as never).eq('id', editingId);
+        const { error } = await supabase.from('sessions').update({ student_id: formData.student_id || null, class_id: formData.class_id || null, start_at: newStart.toISOString(), duration_minutes: Number(formData.duration_minutes), subject: formData.subject, location: formData.location || null } as never).eq('id', editingId);
         if (error) throw error;
       } else {
-        const { error } = await supabase.from('sessions').insert({ tenant_id: tenantId, student_id: formData.student_id, start_at: newStart.toISOString(), duration_minutes: Number(formData.duration_minutes), subject: formData.subject, location: formData.location || null, status: 'SCHEDULED' } as never);
+        const { error } = await supabase.from('sessions').insert({ tenant_id: tenantId, student_id: formData.student_id || null, class_id: formData.class_id || null, start_at: newStart.toISOString(), duration_minutes: Number(formData.duration_minutes), subject: formData.subject, location: formData.location || null, status: 'SCHEDULED' } as never);
         if (error) throw error;
       }
       setIsModalOpen(false); setEditingId(null); fetchSessions();
@@ -115,7 +123,7 @@ export default function SchedulePage() {
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Jadwal Sesi Les</h1><p className="text-sm text-slate-500 mt-1">Atur jadwal pertemuan harian.</p></div>
-        <button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-calendar-plus text-lg" />Buat Sesi Baru</button>
+        <div className="flex flex-col sm:flex-row gap-2"><Link href="/dashboard/schedule/rules" className="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-repeat" />Jadwal Rutin</Link><button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-calendar-plus text-lg" />Buat Sesi Baru</button></div>
       </div>
       <div className="flex flex-col xl:flex-row gap-6">
         <div className="xl:w-80 shrink-0 bg-white rounded-3xl border border-slate-100 shadow-sm h-fit p-6">
@@ -145,7 +153,7 @@ export default function SchedulePage() {
                 return <div key={session.id} className="flex gap-4 group">
                   <div className="flex flex-col items-end w-[80px] shrink-0 pt-1 relative bg-white z-10 pr-4"><div className="absolute right-0 top-2 translate-x-[5px] w-2.5 h-2.5 rounded-full bg-brand-500 border-2 border-white ring-4 ring-brand-50" /><div className="text-sm font-bold text-slate-800">{startTime.format('HH:mm')}</div><span className="text-[11px] text-slate-400">{endTime.format('HH:mm')}</span></div>
                   <div className="flex-1 bg-white border border-slate-100 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center text-brand-700 font-bold text-sm">{session.students?.name?.charAt(0).toUpperCase() || '?'}</div><div><div className="text-sm font-bold text-slate-800">{session.students?.name || '-'}</div><div className="text-[12px] text-slate-500 flex items-center gap-1"><i className="ti ti-book text-brand-500" /> {session.subject}{session.location ? ` · ${session.location}` : ''}</div></div></div>
+                    <div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center text-brand-700 font-bold text-sm">{(session.classes?.name ?? session.students?.name)?.charAt(0).toUpperCase() || '?'}</div><div><div className="text-sm font-bold text-slate-800">{session.classes?.name ?? session.students?.name ?? '-'}</div><div className="text-[12px] text-slate-500 flex items-center gap-1"><i className="ti ti-book text-brand-500" /> {session.subject}{session.location ? ` · ${session.location}` : ''}</div></div></div>
                     <div className="flex items-center gap-2 w-full sm:w-auto">
                       <select value={session.status} onChange={e=>updateStatus(session.id, e.target.value)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${session.status==='DONE'?'bg-success-50 text-success-700 border-success-200':session.status==='CANCELLED'?'bg-slate-100 text-slate-600 border-slate-200':'bg-brand-50 text-brand-700 border-brand-200'}`}>
                         <option value="SCHEDULED">SCHEDULED</option><option value="DONE">DONE</option><option value="CANCELLED">CANCELLED</option>
@@ -165,7 +173,7 @@ export default function SchedulePage() {
             <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">{editingId ? "Edit Sesi" : "Buat Sesi Baru"}</h3><p className="text-xs text-slate-500">{selectedDate.format('dddd, D MMMM YYYY')}</p></div><button onClick={()=>setIsModalOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400"><i className="ti ti-x text-xl" /></button></div>
             <form onSubmit={handleSubmit}>
               <div className="grid grid-cols-2 gap-5 p-6">
-                <FormField label="Pilih Siswa" required span2><select name="student_id" value={formData.student_id} onChange={handleInputChange} className={inputClass} required><option value="">-- Pilih Siswa --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name} ({s.subject})</option>)}</select></FormField>
+                <FormField label="Pilih Siswa atau Kelas" required span2><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select name="student_id" value={formData.student_id} onChange={handleInputChange} className={inputClass} required={!formData.class_id}><option value="">-- Sesi privat --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name} ({s.subject})</option>)}</select><select name="class_id" value={formData.class_id} onChange={handleInputChange} className={inputClass} required={!formData.student_id}><option value="">-- Kelas kelompok --</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></FormField>
                 <FormField label="Mata Pelajaran" required span2><input type="text" name="subject" value={formData.subject} onChange={handleInputChange} className={inputClass} required /></FormField>
                 <FormField label="Waktu Mulai" required><input type="time" name="start_time" value={formData.start_time} onChange={handleInputChange} className={inputClass} required /></FormField>
                 <FormField label="Durasi (Menit)" required><input type="number" name="duration_minutes" value={formData.duration_minutes} onChange={handleInputChange} min={15} step={15} className={inputClass} required /></FormField>

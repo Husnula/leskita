@@ -104,7 +104,7 @@ export default function FeesPage() {
   };
   const downloadPDF = async (fee: FeeRow) => {
     try {
-      const blob = await pdf(<InvoiceDocument type={fee.status === 'PAID' ? 'RECEIPT' : 'INVOICE'} invoiceNumber={fee.invoice_no ?? "-"} date={dayjs(fee.created_at ?? undefined).format('DD MMMM YYYY')} studentName={fee.students?.name ?? "-"} parentName="Orang Tua / Wali Siswa" period={fee.period} amount={fee.amount} description={fee.description} paymentInstructions={paymentInstructions} />).toBlob();
+      const blob = await pdf(<InvoiceDocument type={fee.status === 'PAID' ? 'RECEIPT' : 'INVOICE'} invoiceNumber={fee.invoice_no ?? "-"} date={dayjs(fee.created_at ?? undefined).format('DD MMMM YYYY')} studentName={fee.students?.name ?? fee.description ?? "Tagihan keluarga"} parentName="Orang Tua / Wali Siswa" period={fee.period} amount={fee.amount} description={fee.description} paymentInstructions={paymentInstructions} />).toBlob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = `${fee.invoice_no ?? fee.id}.pdf`; a.click(); URL.revokeObjectURL(url);
     } catch { toast("Gagal membuat PDF.", "error"); }
@@ -227,7 +227,7 @@ export default function FeesPage() {
                 return (
                   <tr key={fee.id} className={`hover:bg-slate-50/80 group ${overdue ? 'bg-danger-50/30' : ''}`}>
                     <td className="px-6 py-4 font-mono text-sm font-semibold text-brand-600">{fee.invoice_no}</td>
-                    <td className="px-6 py-4 font-semibold text-slate-800 text-sm">{fee.students?.name}</td>
+                    <td className="px-6 py-4 font-semibold text-slate-800 text-sm">{fee.students?.name ?? fee.description ?? "Tagihan keluarga"}</td>
                     <td className="px-6 py-4 text-xs text-slate-500 max-w-[220px] truncate" title={fee.description}>{fee.description}</td>
                     <td className="px-6 py-4 text-sm text-slate-600">{fee.period}</td>
                     <td className={`px-6 py-4 text-sm font-medium ${overdue ? 'text-danger-600 font-bold' : 'text-slate-600'}`}>{dayjs(fee.due_date).format('DD MMM YYYY')}{overdue && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-danger-500 text-white">OVERDUE</span>}</td>

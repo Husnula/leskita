@@ -9,7 +9,7 @@ import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscri
 import { WHATSAPP_URL } from "@/lib/constants";
 import { formatRupiah } from "@/lib/format";
 import { planFeeLabel, type PricingPlan } from "@/lib/pricing";
-type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; status: string; created_at: string | null; };
+type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; family_id?: string | null; start_date?: string | null; status: string; created_at: string | null; };
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
@@ -32,7 +32,8 @@ export default function StudentsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0 });
+  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0, family_id: "", start_date: "" });
+  const [familyOptions, setFamilyOptions] = useState<{ id: string; name: string; family_id: string | null }[]>([]);
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [planUsage, setPlanUsage] = useState<Record<string, number>>({});
   const [defaultFee, setDefaultFee] = useState(0);
@@ -44,6 +45,8 @@ export default function StudentsPage() {
       const { data: profile } = await supabase.from('profiles').select('tenant_id').eq('id', session.user.id).single() as { data: { tenant_id: string } | null };
       if (!profile) return;
       setTenantId(profile.tenant_id);
+      const { data: families } = await supabase.from("students").select("id, name, family_id").eq("tenant_id", profile.tenant_id).order("name") as { data: { id: string; name: string; family_id: string | null }[] | null };
+      setFamilyOptions(families ?? []);
       let query = supabase.from('students').select('*', { count: 'exact' }).eq('tenant_id', profile.tenant_id);
       if (statusFilter !== "all") query = query.eq('status', statusFilter);
       if (debouncedSearch.trim()) {
@@ -129,14 +132,14 @@ export default function StudentsPage() {
   const resetForm = () => {
     setFormData({
       name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "",
-      fee_amount: defaultFee, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0,
+      fee_amount: defaultFee, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0, family_id: "", start_date: "",
     });
     setEditingId(null);
   };
   const openAdd = () => { resetForm(); setIsModalOpen(true); };
   const openEdit = (s: Student) => {
     setEditingId(s.id);
-    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount), pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", discount_amount: Number(s.discount_amount) || 0 });
+    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount), pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", discount_amount: Number(s.discount_amount) || 0, family_id: s.family_id ?? "", start_date: s.start_date ?? "" });
     setIsModalOpen(true);
   };
   const validate = () => {
@@ -159,7 +162,7 @@ export default function StudentsPage() {
     setIsSubmitting(true);
     try {
       if (editingId) {
-        const baseUpdate = { name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), fee_type: formData.fee_type };
+        const baseUpdate = { name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), fee_type: formData.fee_type, family_id: formData.family_id || null, start_date: formData.start_date || null };
         const optional = { pricing_plan_id: formData.pricing_plan_id || null, discount_amount: Number(formData.discount_amount) || 0 };
         const { error } = await supabase.from('students').update({ ...baseUpdate, ...optional } as never).eq('id', editingId);
         if (error) {
@@ -355,7 +358,7 @@ export default function StudentsPage() {
                   <input type="number" name="fee_amount" value={formData.fee_amount} onChange={handleInputChange} min={0} className={inputClass} />
                 </FormField>
                 <div className="md:col-span-2">
-                  <FormField label="Potongan per Tagihan (Rp)">
+                  <FormField label="Keluarga untuk tagihan gabungan"><select aria-label="Keluarga" value={formData.family_id} onChange={e=>setFormData({...formData,family_id:e.target.value})} className={inputClass}><option value="">Tagihan sendiri</option>{familyOptions.filter(f=>!f.family_id || f.family_id===f.id).map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select><p className="text-xs text-slate-500">Pilih siswa acuan yang sama untuk semua saudara, termasuk siswa acuan itu sendiri. Berlaku untuk tagihan bulanan baru.</p></FormField><FormField label="Tanggal Mulai Belajar"><input type="date" name="start_date" value={formData.start_date} onChange={handleInputChange} className={inputClass} /></FormField><FormField label="Potongan per Tagihan (Rp)">
                     <input type="number" name="discount_amount" value={formData.discount_amount} onChange={handleInputChange} min={0} className={inputClass} />
                   </FormField>
                   <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">

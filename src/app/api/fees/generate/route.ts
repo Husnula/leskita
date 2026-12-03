@@ -112,6 +112,9 @@ export async function POST(request: Request) {
       .eq("tenant_id", profile.tenant_id)
       .eq("period", period) as { data: { student_id: string }[] | null };
     const existingIds = new Set((existingFees ?? []).map((f) => f.student_id));
+    const { data: linked, error: linkReadError } = await supabaseAdmin.from("fee_student_link").select("student_id, fees!inner(tenant_id, period)").eq("fees.tenant_id", profile.tenant_id).eq("fees.period", period) as { data: { student_id: string }[] | null; error: { message: string } | null };
+    if (linkReadError) throw linkReadError;
+    for (const row of linked ?? []) existingIds.add(row.student_id);
 
     const monthly = buildMonthlyDrafts(activeStudents, plans, planUsage, existingIds, {
       period,
@@ -201,19 +204,19 @@ export async function POST(request: Request) {
     for (let i = 0; i < activeStudents.length; i++) {
       const s = activeStudents[i];
       const fam = studentToFamily.get(s.id) ?? `ind_${s.id}`;
-      
+
       // Cek apakah ini draft bulanan untuk siswa ini
       const existingDraftIdx = monthly.drafts.findIndex(d => d.student_id === s.id);
       if (existingDraftIdx === -1) continue; // lewati jika tidak ada draft (per sesi, no fee, etc.)
-      
+
       const draft = monthly.drafts[existingDraftIdx];
-      
+
       if (!familyTotal.has(fam)) familyTotal.set(fam, 0);
       if (!familyDiscount.has(fam)) familyDiscount.set(fam, 0);
-      
+
       familyTotal.set(fam, familyTotal.get(fam)! + draft.amount);
       familyDiscount.set(fam, familyDiscount.get(fam)! + (Number(activeStudents[i].discount_amount) || 0));
-      
+
       if (!billedFamilyGroups.has(fam)) billedFamilyGroups.set(fam, []);
       billedFamilyGroups.get(fam)!.push({
         student_id: s.id,
@@ -232,8 +235,8 @@ export async function POST(request: Request) {
       if (groupStudents.length === 0) continue;
 
       const totalAmount = familyTotal.get(famId)!;
-      const discountTotal = familyDiscount.get(famId)!;
-      const finalAmount = Math.max(totalAmount - discountTotal, 0);
+
+      const finalAmount = totalAmount;
 
       // Buat deskripsi yang mengisi nama semua siswa di group
       const descParts = groupStudents.map((gs) => `${gs.student_name}: ${formatRupiah(gs.amount)}`);
@@ -263,7 +266,8 @@ export async function POST(request: Request) {
         calculation_status: "FINAL",
         invoice_no: invoiceNo,
         // family fields
-        family_aggregate_id: famId.startsWith("ind_") ? null : famId, // null buat individu, atau ID family untuk grup
+        student_id: groupStudents.length === 1 ? groupStudents[0].student_id : null,
+        family_aggregate_id: null, // null buat individu, atau ID family untuk grup
       };
 
       const { error: insertError } = await supabaseAdmin.from("fees").insert([fee] as never);
@@ -289,7 +293,8 @@ export async function POST(request: Request) {
         amount: gs.amount,
         discount_amount: gs.discount,
       }));
-      await supabaseAdmin.from("fee_student_link").insert(linkPayload as never);
+      const { error: linkError } = await supabaseAdmin.from("fee_student_link").insert(linkPayload as never);
+      if (linkError) throw linkError;
     }
 
     // --- Per-session drafts: tetap per-siswa ---

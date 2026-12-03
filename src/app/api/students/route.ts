@@ -53,6 +53,7 @@ export async function POST(request: Request) {
       pricing_plan_id: planId,
       discount_amount: Math.max(Number(body.discount_amount) || 0, 0),
       family_id: body.family_id ? String(body.family_id) : null,
+      start_date: body.start_date ? String(body.start_date) : null,
       status: "ACTIVE",
     };
 
@@ -63,6 +64,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Email wali tidak valid." }, { status: 400 });
     }
 
+    if (student.family_id) {
+      const { data: family } = await supabaseAdmin.from("students").select("id").eq("id", student.family_id).eq("tenant_id", profile.tenant_id).maybeSingle();
+      if (!family) return NextResponse.json({ success: false, message: "Keluarga tidak ditemukan di workspace ini." }, { status: 400 });
+    }
     const { data: tenant } = await supabaseAdmin
       .from("tenants")
       .select("status, trial_end, subscription_end, extra_students, plan:plan_id(name, student_limit)")

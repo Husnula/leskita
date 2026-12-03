@@ -3,12 +3,19 @@ import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none";
-type ClassRow = { id: string; name: string; class_type: string; subject: string; location: string | null; status: string; duration_minutes: number; default_fee_amount: number };
+type ClassRow = { id: string; name: string; class_type: string; subject: string; location: string | null; status: string; duration_minutes: number; default_fee_type: string; default_fee_amount: number };
+type StudentOpt = { id: string; name: string; subject: string };
+type MemberRow = { id: string; student_id: string; fee_type: string; fee_amount: number; students: { name: string } | null };
 export default function ClassesPage() {
   const { toast, confirm } = useFeedback();
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [tenantId, setTenantId] = useState<string | null>(null);
+  const [students, setStudents] = useState<StudentOpt[]>([]);
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [membersClass, setMembersClass] = useState<ClassRow | null>(null);
+  const [memberToAdd, setMemberToAdd] = useState("");
+  const [isAddingMember, setIsAddingMember] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", subject: "", class_type: "GROUP", location: "", duration_minutes: 90, default_fee_amount: 0 });
@@ -19,7 +26,8 @@ export default function ClassesPage() {
     if (!profile) return;
     setTenantId(profile.tenant_id);
     const { data } = await supabase.from('classes').select('*').eq('tenant_id', profile.tenant_id).order('created_at', { ascending: false }) as { data: ClassRow[] | null };
-    setClasses(data ?? []); setLoading(false);
+    const { data: studentData } = await supabase.from('students').select('id, name, subject').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE') as { data: StudentOpt[] | null };
+    setClasses(data ?? []); setStudents(studentData ?? []); setLoading(false);
   }, []);
   useEffect(() => { fetchData(); }, [fetchData]);
   const openAdd = () => { setEditingId(null); setForm({ name: "", subject: "", class_type: "GROUP", location: "", duration_minutes: 90, default_fee_amount: 0 }); setIsOpen(true); };
@@ -45,6 +53,31 @@ export default function ClassesPage() {
     setClasses(p => p.filter(c => c.id !== id));
     toast("Kelas dihapus.", "success");
   };
+  const manageMembers = async (c: ClassRow) => {
+    if (!tenantId) return;
+    const { data, error } = await supabase.from('class_members').select('id, student_id, fee_type, fee_amount, students(name)').eq('tenant_id', tenantId).eq('class_id', c.id).eq('status', 'ACTIVE') as { data: MemberRow[] | null; error: { message: string } | null };
+    if (error) return toast(error.message, "error");
+    setMembersClass(c); setMembers(data ?? []); setMemberToAdd("");
+  };
+  const addMember = async () => {
+    if (!tenantId || !membersClass || !memberToAdd || isAddingMember) return;
+    setIsAddingMember(true);
+    try {
+      const { data: inserted, error } = await supabase.from('class_members').insert({ tenant_id: tenantId, class_id: membersClass.id, student_id: memberToAdd, fee_type: membersClass.default_fee_type, fee_amount: membersClass.default_fee_amount } as never).select('id').single() as { data: { id: string } | null; error: { message: string } | null };
+      if (error) return toast(error.message, "error");
+      const student = students.find(s => s.id === memberToAdd);
+      if (student && inserted) setMembers(prev => [...prev, { id: inserted.id, student_id: student.id, fee_type: membersClass.default_fee_type, fee_amount: membersClass.default_fee_amount, students: { name: student.name } }]);
+      setMemberToAdd("");
+      toast("Siswa ditambahkan ke kelas.", "success");
+    } finally { setIsAddingMember(false); }
+  };
+  const removeMember = async (member: MemberRow) => {
+    if (!tenantId) return;
+    const { error } = await supabase.from('class_members').delete().eq('tenant_id', tenantId).eq('id', member.id);
+    if (error) return toast(error.message, "error");
+    setMembers(prev => prev.filter(m => m.id !== member.id));
+    toast("Siswa dikeluarkan dari kelas.", "success");
+  };
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
@@ -66,7 +99,7 @@ export default function ClassesPage() {
                   <td className="px-6 py-4 text-sm text-slate-600">{c.duration_minutes} menit</td>
                   <td className="px-6 py-4 text-sm font-semibold text-slate-800">Rp {Number(c.default_fee_amount).toLocaleString('id-ID')}</td>
                   <td className="px-6 py-4 text-sm text-slate-600">{c.location ?? '-'}</td>
-                  <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1.5"><button onClick={()=>openEdit(c)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300 hover:text-brand-600"><i className="ti ti-pencil" /></button><button onClick={()=>handleDelete(c.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50"><i className="ti ti-trash" /></button></div></td>
+                  <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1.5"><button onClick={()=>manageMembers(c)} title="Kelola siswa" className="h-8 px-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold flex items-center gap-1 hover:border-brand-300 hover:text-brand-600"><i className="ti ti-users" />Siswa</button><button onClick={()=>openEdit(c)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300 hover:text-brand-600"><i className="ti ti-pencil" /></button><button onClick={()=>handleDelete(c.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50"><i className="ti ti-trash" /></button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -86,6 +119,17 @@ export default function ClassesPage() {
               <div className="col-span-2 flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Lokasi</label><input value={form.location} onChange={e=>setForm({...form,location:e.target.value})} className={inputClass} placeholder="Online / Ruang A" /></div>
               <div className="col-span-2 flex justify-end gap-3 pt-2"><button type="button" onClick={()=>setIsOpen(false)} className="px-5 py-2.5 rounded-xl font-semibold text-slate-600">Batal</button><button type="submit" className="px-5 py-2.5 rounded-xl font-semibold bg-brand-600 text-white">Simpan</button></div>
             </form>
+          </div>
+        </div>
+      )}
+      {membersClass && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">Anggota Kelas</h3><p className="text-xs text-slate-500">{membersClass.name}</p></div><button onClick={()=>setMembersClass(null)} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400"><i className="ti ti-x" /></button></div>
+            <div className="p-6 space-y-4">
+              <div className="flex gap-2"><select value={memberToAdd} onChange={e=>setMemberToAdd(e.target.value)} className={inputClass}><option value="">-- Pilih siswa aktif --</option>{students.filter(s=>!members.some(m=>m.student_id===s.id)).map(s=><option key={s.id} value={s.id}>{s.name} · {s.subject}</option>)}</select><button onClick={addMember} disabled={!memberToAdd || isAddingMember} className="px-4 rounded-xl bg-brand-600 text-white text-sm font-semibold disabled:opacity-50">{isAddingMember ? "Menambahkan..." : "Tambah"}</button></div>
+              {members.length ? <div className="divide-y divide-slate-100">{members.map(m=><div key={m.id} className="flex items-center justify-between py-3"><div><p className="text-sm font-semibold text-slate-800">{m.students?.name ?? "Siswa"}</p><p className="text-xs text-slate-500">{m.fee_type} · Rp {Number(m.fee_amount).toLocaleString('id-ID')}</p></div><button onClick={()=>removeMember(m)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-danger-500 border border-danger-200 hover:bg-danger-50">Keluarkan</button></div>)}</div> : <p className="py-6 text-center text-sm text-slate-500">Belum ada anggota kelas.</p>}
+            </div>
           </div>
         </div>
       )}

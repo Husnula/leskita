@@ -4,10 +4,10 @@ export function compileTemplate(tpl: string, vars: Record<string,string|number>)
   for (const [k,v] of Object.entries(vars)) out = out.replaceAll(`{{${k}}}`, String(v));
   return out;
 }
-export function buildFeeWaMessage(fee: { period: string; amount: number; due_date: string; students?: { name: string } | null }, settings: { whatsapp_template?: string | null; payment_instructions?: string | null }) {
+export function buildFeeWaMessage(fee: { period: string; amount: number; due_date: string; description?: string | null; students?: { name: string } | null }, settings: { whatsapp_template?: string | null; payment_instructions?: string | null }) {
   const tpl = settings.whatsapp_template || `Halo Bapak/Ibu wali {{student}},\n\nTagihan les periode {{period}} sebesar {{amount}} jatuh tempo {{due_date}}.\n{{payment_instructions}}\n\nTerima kasih.`;
   return compileTemplate(tpl, {
-    student: fee.students?.name ?? "-",
+    student: fee.students?.name ?? fee.description ?? "Tagihan keluarga",
     period: fee.period,
     amount: formatRupiah(fee.amount),
     due_date: fee.due_date,
