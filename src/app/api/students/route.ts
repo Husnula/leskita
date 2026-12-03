@@ -52,6 +52,7 @@ export async function POST(request: Request) {
       fee_type: feeType,
       pricing_plan_id: planId,
       discount_amount: Math.max(Number(body.discount_amount) || 0, 0),
+      family_id: body.family_id ? String(body.family_id) : null,
       status: "ACTIVE",
     };
 
@@ -106,9 +107,9 @@ export async function POST(request: Request) {
       );
     }
 
-    // Kolom opsional dari migrasi 010/011 bisa belum ada di database lama.
+    // Kolom opsional dari migrasi 010/011/012 bisa belum ada di database lama.
     // Jangan sampai penambahan siswa gagal total — simpan tanpa kolom tersebut.
-    const optionalColumns = ["pricing_plan_id", "discount_amount"];
+    const optionalColumns = ["pricing_plan_id", "discount_amount", "family_id"];
     let insertPayload: Record<string, unknown> = { ...student, tenant_id: profile.tenant_id };
     for (let attempt = 0; attempt < 3; attempt++) {
       const { data, error } = await supabaseAdmin

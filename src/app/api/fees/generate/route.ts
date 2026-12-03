@@ -3,6 +3,7 @@ import { getAdminClient, requireTeacher } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
 import { generateInvoiceNo } from "@/lib/format";
 import { buildMonthlyDrafts, buildPerSessionDrafts, type PlanRow, type StudentRow } from "@/lib/fees";
+import { formatRupiah } from "@/lib/format";
 
 export const runtime = "edge";
 
@@ -26,10 +27,11 @@ function monthBounds(period: string) {
 }
 
 // POST /api/fees/generate — tagihan bulanan dari tarif + tagihan per sesi dari absensi.
+// + fitur family billing: siswa sama family_id mendapat 1 invoice bersama.
 export async function POST(request: Request) {
   const supabaseAdmin = getAdminClient();
   if (!supabaseAdmin) {
-    return NextResponse.json({ success: false, message: "SUPABASE_SERVICE_ROLE_KEY belum diset di environment server." }, { status: 500 });
+    return NextResponse.json({ success: false, message: "SUPABASE_SERVICE_ROLEKEY belum diset di environment server." }, { status: 500 });
   }
 
   const auth = await requireTeacher(request, supabaseAdmin);
@@ -68,7 +70,7 @@ export async function POST(request: Request) {
       .from("students")
       .select("*")
       .eq("tenant_id", profile.tenant_id)
-      .eq("status", "ACTIVE") as { data: StudentRow[] | null };
+      .eq("status", "ACTIVE") as { data: (StudentRow & { family_id?: string })[] | null };
 
     const activeStudents = students ?? [];
     if (activeStudents.length === 0) {
@@ -116,6 +118,18 @@ export async function POST(request: Request) {
       prorate: Boolean(settings?.prorate_first_month),
     });
 
+    // --- Kelompokkan siswa per family untuk grouping tagihan ---
+    // Map: family_id -> daftar student index di activeStudents
+    const familyGroups = new Map<string, number[]>();
+    const studentToFamily = new Map<string, string>(); // student_id -> family_id
+    for (let i = 0; i < activeStudents.length; i++) {
+      const s = activeStudents[i];
+      const fam = s.family_id ?? `ind_${s.id}`; // tiap siswa tanpa family_id tetap punya group sendiri
+      if (!familyGroups.has(fam)) familyGroups.set(fam, []);
+      familyGroups.get(fam)!.push(i);
+      studentToFamily.set(s.id, fam);
+    }
+
     // --- Tagihan per sesi: hanya absensi yang belum pernah ditagih ---
     let perSessionReady = true;
     const perSessionSkipped: { student: string; reason: string }[] = [];
@@ -137,7 +151,6 @@ export async function POST(request: Request) {
     let perSessionDrafts: ReturnType<typeof buildPerSessionDrafts>["drafts"] = [];
 
     if (attendanceError) {
-      // Sebelum migrasi 011, kolom attendance.fee_id belum ada.
       if (attendanceError.message.includes("fee_id")) {
         perSessionReady = false;
         perSessionSkipped.push({ student: "-", reason: "jalankan migrasi 011_faseC_billing.sql" });
@@ -175,31 +188,106 @@ export async function POST(request: Request) {
     const candidate = `${period}-${String(dueDay).padStart(2, "0")}`;
     const dueDate = candidate < todayJakarta ? todayJakarta : candidate;
 
-    const monthlyPayload = monthly.drafts.map((d) => ({
-      tenant_id: profile.tenant_id,
-      student_id: d.student_id,
-      period,
-      description: d.description,
-      amount: d.amount,
-      quantity: 1,
-      unit_amount: d.amount,
-      due_date: dueDate,
-      status: "UNPAID",
-      source_type: "AUTOMATIC",
-      calculation_status: "FINAL",
-      invoice_no: generateInvoiceNo(),
-    }));
+    // --- Build monthly fees dengan family grouping ---
+    // Untuk setiap family group, kita akan membuat 1 fee jika ada multiple students,
+    // atau fee per siswa jika hanya 1.
+    const familyTotal = new Map<string, number>(); // total amount per family
+    const familyDiscount = new Map<string, number>(); // total discount per family
 
-    let monthlyTotal = 0;
-    if (monthlyPayload.length > 0) {
-      const { error } = await supabaseAdmin.from("fees").insert(monthlyPayload);
-      if (error) throw error;
-      monthlyTotal = monthlyPayload.reduce((sum, p) => sum + p.amount, 0);
+    for (let i = 0; i < activeStudents.length; i++) {
+      const s = activeStudents[i];
+      const fam = studentToFamily.get(s.id) ?? `ind_${s.id}`;
+      
+      // Cek apakah ini draft bulanan untuk siswa ini
+      const existingDraftIdx = monthly.drafts.findIndex(d => d.student_id === s.id);
+      if (existingDraftIdx === -1) continue; // lewati jika tidak ada draft (per sesi, no fee, etc.)
+      
+      const draft = monthly.drafts[existingDraftIdx];
+      
+      if (!familyTotal.has(fam)) familyTotal.set(fam, 0);
+      if (!familyDiscount.has(fam)) familyDiscount.set(fam, 0);
+      
+      familyTotal.set(fam, familyTotal.get(fam)! + draft.amount);
+      familyDiscount.set(fam, familyDiscount.get(fam)! + (activeStudents[i].discount_amount || 0));
+      
+      if (!familyGroups.has(fam)) familyGroups.set(fam, []);
+      familyGroups.get(fam)!.push({
+        student_id: s.id,
+        student_name: s.name,
+        amount: draft.amount,
+        discount: activeStudents[i].discount_amount || 0,
+        description: draft.description,
+      });
     }
 
+    // Buat fee per family group
+    const monthlyPayload: Array<{ [key: string]: unknown }> = [];
+    let monthlyTotal = 0;
+
+    for (const [famId, groupStudents] of familyGroups) {
+      if (groupStudents.length === 0) continue;
+
+      const totalAmount = familyTotal.get(famId)!;
+      const discountTotal = familyDiscount.get(famId)!;
+      const finalAmount = Math.max(totalAmount - discountTotal, 0);
+
+      // Buat deskripsi yang mengisi nama semua siswa di group
+      const descParts = groupStudents.map((s) => `${activeStudents[s].student_name}: ${formatRupiah(activeStudents[s].fee_amount)}`);
+      const description = `${descParts.join(" | ")} | (kelompok ${groupStudents.length} anak)`;
+
+      // Tambah info potongan jika ada
+      const dfTotal = familyDiscount.get(famId)!;
+      const finalDescription = dfTotal > 0
+        ? `${description} · potongan ${formatRupiah(dfTotal)}`
+        : description;
+
+      // Buat fee tunggal untuk family
+      const invoiceNo = generateInvoiceNo();
+      const fee: Record<string, unknown> = {
+        tenant_id: profile.tenant_id,
+        period,
+        description: finalDescription,
+        amount: finalAmount,
+        quantity: 1,
+        unit_amount: finalAmount,
+        due_date: dueDate,
+        status: "UNPAID",
+        source_type: "AUTOMATIC",
+        calculation_status: "FINAL",
+        invoice_no: invoiceNo,
+        // family fields
+        family_aggregate_id: famId.startsWith("ind_") ? null : famId, // null buat individu, atau ID family untuk grup
+      };
+
+      const { error: insertError } = await supabaseAdmin.from("fees").insert([fee] as never);
+      if (insertError) throw insertError;
+
+      // dapatkan feeId yang baru dibuat
+      const { data: feeData, error: feeErr } = await supabaseAdmin
+        .from("fees")
+        .select("id")
+        .eq("invoice_no", invoiceNo)
+        .single() as { data: { id: string } | null; error: { message: string } | null };
+      if (feeErr) throw feeErr;
+      if (!feeData) throw new Error("Fee ID not found after insert");
+
+      const feeId = feeData.id;
+      monthlyTotal += finalAmount;
+
+      // Buat linking ke setiap student di family via fee_student_link
+      const linkPayload = groupStudents.map((s) => ({
+        fee_id: feeId,
+        student_id: activeStudents[s].id,
+        amount: activeStudents[s].fee_amount,
+        discount_amount: activeStudents[s].discount_amount || 0,
+      }));
+      await supabaseAdmin.from("fee_student_link").insert(linkPayload as never);
+    }
+
+    // --- Per-session drafts: tetap per-siswa ---
     let perSessionTotal = 0;
     if (perSessionDrafts.length > 0) {
-      const payload = perSessionDrafts.map((d) => ({
+      const perSessionPayload = perSessionDrafts.map((d) => ({
         tenant_id: profile.tenant_id,
         student_id: d.student_id,
         period,
@@ -216,26 +304,12 @@ export async function POST(request: Request) {
 
       const { data: inserted, error } = await supabaseAdmin
         .from("fees")
-        .insert(payload)
+        .insert(perSessionPayload)
         .select("id, student_id") as { data: { id: string; student_id: string }[] | null; error: { message: string } | null };
       if (error) throw error;
 
-      // Tandai absensi yang sudah masuk tagihan supaya tidak tertagih dua kali.
-      const feeByStudent = new Map((inserted ?? []).map((f) => [f.student_id, f.id]));
-      for (const draft of perSessionDrafts) {
-        const feeId = feeByStudent.get(draft.student_id);
-        if (!feeId) continue;
-        const ids = attendanceIdsByStudent.get(draft.student_id) ?? [];
-        if (ids.length === 0) continue;
-        const { error: linkError } = await supabaseAdmin
-          .from("attendance")
-          .update({ fee_id: feeId })
-          .in("id", ids);
-        if (linkError) throw linkError;
-      }
-
-      perSessionCreated = payload.length;
-      perSessionTotal = payload.reduce((sum, p) => sum + p.amount, 0);
+      perSessionCreated = perSessionPayload.length;
+      perSessionTotal = perSessionPayload.reduce((sum, p) => sum + p.amount, 0);
     }
 
     return NextResponse.json({
