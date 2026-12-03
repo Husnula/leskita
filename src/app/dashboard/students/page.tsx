@@ -5,6 +5,7 @@ import { useDebounce } from "@/lib/useDebounce";
 import { logger } from "@/lib/logger";
 import { useFeedback } from "@/components/UiFeedback";
 import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscription";
+import { WHATSAPP_URL } from "@/lib/constants";
 type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; status: string; created_at: string | null; };
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
@@ -24,6 +25,7 @@ export default function StudentsPage() {
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [quotaTick, setQuotaTick] = useState(0);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -66,7 +68,7 @@ export default function StudentsPage() {
       const { count } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId);
       setQuota(getQuotaInfo(count ?? 0, sub.quotaLimit));
     })();
-  }, [tenantId]);
+  }, [tenantId, quotaTick]);
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: name === "fee_amount" ? Number(value) : value }));
@@ -90,16 +92,30 @@ export default function StudentsPage() {
     const err = validate();
     if (err) return toast(err, "error");
     if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
+    // Pengecekan cepat di UI; server tetap memeriksa ulang (sumber kebenaran).
+    if (!editingId && quota?.isFull) {
+      return toast(`Kuota siswa penuh (${quota.used}/${quota.limit}). Tambah kuota lewat admin untuk mendaftarkan siswa baru.`, "error");
+    }
     setIsSubmitting(true);
     try {
       if (editingId) {
         const { error } = await supabase.from('students').update({ name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount) } as never).eq('id', editingId);
         if (error) throw error;
       } else {
-        const { error } = await supabase.from('students').insert({ tenant_id: tenantId, name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), status: 'ACTIVE' } as never);
-        if (error) throw error;
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
+        const res = await fetch("/api/students", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ ...formData, tenant_id: undefined }),
+        });
+        const result = await res.json();
+        if (!res.ok || !result.success) throw new Error(result.message || "Gagal menyimpan siswa.");
       }
-      setIsModalOpen(false); resetForm(); fetchData();
+      setIsModalOpen(false); resetForm(); fetchData(); setQuotaTick(t => t + 1);
       toast("Data siswa disimpan.", "success");
     } catch (error: unknown) { logger.error("save student", error); toast("Gagal menyimpan: " + (error as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
@@ -109,6 +125,7 @@ export default function StudentsPage() {
     if (error) return toast(error.message, "error");
     toast("Siswa dihapus.", "success");
     fetchData();
+    setQuotaTick(t => t + 1);
   };
   const toggleStatus = async (s: Student) => {
     const next = s.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
@@ -122,17 +139,25 @@ export default function StudentsPage() {
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Data Siswa</h1><p className="text-sm text-slate-500 mt-1">Kelola murid, jenjang, mapel, dan kontak wali.</p></div>
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-          {quota && (
+          {quota && (quota.isFull ? (
+            <a
+              href={WHATSAPP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3.5 py-2 rounded-xl border text-xs font-semibold bg-danger-50 border-danger-200 text-danger-700 hover:bg-danger-100"
+            >
+              <i className="ti ti-alert-triangle mr-1.5" />
+              Kuota penuh {quota.used}/{quota.limit} · Hubungi admin
+            </a>
+          ) : (
             <div className={`px-3.5 py-2 rounded-xl border text-xs font-semibold ${
-              quota.isFull ? 'bg-danger-50 border-danger-200 text-danger-700'
-                : quota.isNearlyFull ? 'bg-warning-50 border-warning-200 text-warning-700'
-                  : 'bg-slate-50 border-slate-200 text-slate-600'
+              quota.isNearlyFull ? 'bg-warning-50 border-warning-200 text-warning-700' : 'bg-slate-50 border-slate-200 text-slate-600'
             }`}>
               <i className="ti ti-users mr-1.5" />
               Kuota {quota.used}/{quota.limit} siswa
               {quota.remaining > 0 && <span className="font-normal opacity-70"> · sisa {quota.remaining}</span>}
             </div>
-          )}
+          ))}
           <button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold shadow-md flex items-center justify-center gap-2"><i className="ti ti-user-plus text-lg" />Tambah Siswa</button>
         </div>
       </div>
