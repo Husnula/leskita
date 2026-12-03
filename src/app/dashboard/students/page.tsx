@@ -34,6 +34,7 @@ export default function StudentsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY" });
   const [plans, setPlans] = useState<PricingPlan[]>([]);
+  const [planUsage, setPlanUsage] = useState<Record<string, number>>({});
   const [defaultFee, setDefaultFee] = useState(0);
   const fetchData = useCallback(async () => {
     try {
@@ -67,6 +68,19 @@ export default function StudentsPage() {
         .order('amount', { ascending: true }) as { data: PricingPlan[] | null; error: { message: string } | null };
       setPlans(planError ? [] : (planRows ?? []));
 
+      // Jumlah siswa aktif per tarif — untuk pratinjau nominal patungan di form.
+      const { data: usageRows } = await supabase
+        .from('students')
+        .select('pricing_plan_id')
+        .eq('tenant_id', profile.tenant_id)
+        .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null };
+      const usageCount: Record<string, number> = {};
+      for (const row of usageRows ?? []) {
+        if (!row.pricing_plan_id) continue;
+        usageCount[row.pricing_plan_id] = (usageCount[row.pricing_plan_id] ?? 0) + 1;
+      }
+      setPlanUsage(usageCount);
+
       const { data: ts } = await supabase.from('teacher_settings').select('default_fee_amount').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { default_fee_amount: number | null } | null };
       setDefaultFee(Number(ts?.default_fee_amount) || 0);
     } catch (e) { logger.error("fetch students", e); } finally { setLoading(false); }
@@ -93,13 +107,22 @@ export default function StudentsPage() {
     setFormData(prev => ({ ...prev, [name]: name === "fee_amount" ? Number(value) : value }));
   };
   const selectedPlan = plans.find(p => p.id === formData.pricing_plan_id) || null;
+  const selectedPlanMembers = selectedPlan
+    ? (planUsage[selectedPlan.id] ?? 0) + (editingId ? 0 : 1)
+    : 0;
+  const isSplitPlan = Boolean(selectedPlan && selectedPlan.group_billing === "SPLIT_EQUAL" && selectedPlan.applies_to !== "INDIVIDUAL");
   const handlePlanChange = (planId: string) => {
     const plan = plans.find(p => p.id === planId) || null;
+    const members = plan ? (planUsage[plan.id] ?? 0) + (editingId ? 0 : 1) : 0;
+    const share = plan && plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL"
+      ? Math.ceil(Number(plan.amount) / Math.max(members, 1))
+      : plan ? Number(plan.amount) : undefined;
+
     setFormData(prev => ({
       ...prev,
       pricing_plan_id: planId,
       // Nominal & jenis disalin dari tarif; guru tetap bisa mengubah nominalnya (diskon/khusus).
-      fee_amount: plan ? Number(plan.amount) : prev.fee_amount,
+      fee_amount: share ?? prev.fee_amount,
       fee_type: plan ? plan.billing_type : prev.fee_type,
     }));
   };
@@ -315,9 +338,11 @@ export default function StudentsPage() {
                   {selectedPlan && (
                     <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
                       <i className={`ti ${selectedPlan.billing_type === "MONTHLY" ? "ti-calendar-month" : "ti-repeat"}`} />
-                      {selectedPlan.billing_type === "MONTHLY"
-                        ? `Ditagih bulanan (flat)${selectedPlan.sessions_included ? ` — setara ${selectedPlan.sessions_included} sesi` : ""}`
-                        : `Ditagih per pertemuan${selectedPlan.sessions_included ? ` — acuan ${selectedPlan.sessions_included} sesi/bulan` : ""}`}
+                      {isSplitPlan
+                        ? `Patungan: ${formatRupiah(Number(selectedPlan.amount))} dibagi ${selectedPlanMembers} anak = ${formatRupiah(Math.ceil(Number(selectedPlan.amount) / Math.max(selectedPlanMembers, 1)))}/anak`
+                        : selectedPlan.billing_type === "MONTHLY"
+                          ? `Ditagih bulanan (flat)${selectedPlan.sessions_included ? ` — setara ${selectedPlan.sessions_included} sesi` : ""}`
+                          : `Ditagih per pertemuan${selectedPlan.sessions_included ? ` — acuan ${selectedPlan.sessions_included} sesi/bulan` : ""}`}
                     </p>
                   )}
                 </div>

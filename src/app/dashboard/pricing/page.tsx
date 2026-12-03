@@ -36,6 +36,7 @@ export default function PricingPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [usage, setUsage] = useState<Record<string, number>>({});
 
   const fetchData = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -45,6 +46,19 @@ export default function PricingPage() {
     setTenantId(profile.tenant_id);
     const { data } = await supabase.from('pricing_plans').select('*').eq('tenant_id', profile.tenant_id).order('created_at', { ascending: false }) as { data: PricingPlan[] | null };
     setPlans(data ?? []);
+
+    // Berapa siswa aktif memakai tiap tarif — dipakai untuk hitungan patungan.
+    const { data: studentRows } = await supabase
+      .from('students')
+      .select('pricing_plan_id')
+      .eq('tenant_id', profile.tenant_id)
+      .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null };
+    const counts: Record<string, number> = {};
+    for (const row of studentRows ?? []) {
+      if (!row.pricing_plan_id) continue;
+      counts[row.pricing_plan_id] = (counts[row.pricing_plan_id] ?? 0) + 1;
+    }
+    setUsage(counts);
     setLoading(false);
   }, []);
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -143,19 +157,19 @@ export default function PricingPage() {
           <table className="w-full text-left border-collapse min-w-[760px]">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/50">
-                {["Nama Tarif", "Jenis", "Nominal", "Untuk", "Status", ""].map((h, i) => (
-                  <th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase text-slate-400 ${i === 5 ? "text-right" : ""}`}>{h}</th>
+                {["Nama Tarif", "Jenis", "Nominal", "Untuk", "Dipakai", "Status", ""].map((h, i) => (
+                  <th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase text-slate-400 ${i === 6 ? "text-right" : ""}`}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100/80">
               {loading ? (
                 Array.from({ length: 3 }).map((_, i) => (
-                  <tr key={i}><td colSpan={6} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td></tr>
+                  <tr key={i}><td colSpan={7} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td></tr>
                 ))
               ) : plans.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <div className="flex flex-col items-center justify-center py-20 text-center px-4">
                       <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-3 border border-slate-100">
                         <i className="ti ti-tag text-3xl text-slate-300" />
@@ -183,10 +197,20 @@ export default function PricingPage() {
                         {BILLING_LABEL[p.billing_type]}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-sm font-semibold text-slate-800">{formatRupiah(Number(p.amount))}</td>
+                    <td className="px-6 py-4">
+                      <div className="text-sm font-semibold text-slate-800">{formatRupiah(Number(p.amount))}</div>
+                      {p.group_billing === "SPLIT_EQUAL" && p.applies_to !== "INDIVIDUAL" && (usage[p.id] ?? 0) > 1 && (
+                        <div className="text-[11px] text-slate-500">
+                          ÷ {usage[p.id]} anak = <span className="font-semibold text-brand-700">{formatRupiah(Math.ceil(Number(p.amount) / (usage[p.id] || 1)))}</span> /anak
+                        </div>
+                      )}
+                    </td>
                     <td className="px-6 py-4 text-sm text-slate-600">
                       <div>{APPLIES_LABEL[p.applies_to]}</div>
                       {p.applies_to !== "INDIVIDUAL" && <div className="text-[11px] text-slate-500">{GROUP_BILLING_LABEL[p.group_billing]}</div>}
+                    </td>
+                    <td className="px-6 py-4 text-sm font-medium text-slate-600">
+                      {usage[p.id] ? `${usage[p.id]} siswa` : <span className="text-slate-400">belum dipakai</span>}
                     </td>
                     <td className="px-6 py-4">
                       <button onClick={() => toggleActive(p)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${p.is_active ? "bg-success-50 text-success-700" : "bg-slate-100 text-slate-600"}`}>
@@ -211,11 +235,19 @@ export default function PricingPage() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs text-slate-600 leading-relaxed">
-        <div className="font-bold text-slate-800 text-sm mb-1">Cara kerja tarif</div>
-        Tarif hanya <strong>template</strong>. Saat siswa didaftarkan, nominal dan jenisnya disalin ke data siswa, jadi mengubah tarif di sini
-        tidak mengubah tagihan lama. Tarif nonaktif tetap tersimpan tetapi tidak muncul di form siswa.
-        {plans.length > 0 && ' Tarif grup: pilih "per anak" (tiap anak bayar penuh) atau "patungan" (total dibagi rata).'}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs text-slate-600 leading-relaxed space-y-2">
+        <div className="font-bold text-slate-800 text-sm">Cara kerja tarif</div>
+        <p>
+          Tarif hanya <strong>template</strong>. Saat siswa didaftarkan, nominal dan jenisnya disalin ke data siswa, jadi mengubah tarif di sini
+          tidak mengubah tagihan lama. Tarif nonaktif tetap tersimpan tetapi tidak muncul di form siswa.
+        </p>
+        <p>
+          <strong>Per anak</strong>: setiap siswa ditagih nominal penuh. <strong>Patungan</strong>: total tarif dibagi rata ke semua siswa aktif
+          yang memakai tarif itu — contoh tarif Rp 600.000 dipakai 3 siswa = Rp 200.000/anak. Tagihan tetap diterbitkan per siswa.
+        </p>
+        <p>
+          <strong>Per sesi</strong> belum masuk Auto-Generate bulanan; tagihannya menyusul dari data kehadiran. Sementara ini tagih manual dari menu Tagihan.
+        </p>
       </div>
 
       {isOpen && (

@@ -59,7 +59,7 @@ function ActionItem({ iconBg, iconColor, icon, title, description, actionLabel, 
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState({ activeStudents: 0, upcomingSessions: 0, pendingReports: 0, unpaidTotal: 0, overdueCount: 0 });
+  const [stats, setStats] = useState({ activeStudents: 0, upcomingSessions: 0, pendingReports: 0, unpaidTotal: 0, overdueCount: 0, noFeeStudents: 0 });
   const [sub, setSub] = useState<SubscriptionInfo | null>(null);
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [todaySessions, setTodaySessions] = useState<{ id: string; subject: string; start_at: string; studentName: string }[]>([]);
@@ -79,6 +79,9 @@ export default function DashboardPage() {
       const { data: tenantRow } = await supabase.from('tenants').select('status, trial_end, subscription_end, extra_students, plan:plan_id(name, student_limit, monthly_price)').eq('id', tenantId).single() as { data: ({ status: string; trial_end: string | null; subscription_end: string | null; extra_students: number | null; plan: { name: string; student_limit: number; monthly_price: number | null } | null }) | null };
       const subscription = tenantRow ? getSubscriptionInfo(tenantRow) : null;
       const { count: activeStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'ACTIVE');
+      // Siswa aktif tanpa tarif = tagihan Rp 0 saat Auto-Generate; ingatkan guru.
+      const { data: feeCheck } = await supabase.from('students').select('id, fee_amount').eq('tenant_id', tenantId).eq('status', 'ACTIVE') as { data: { id: string; fee_amount: number | null }[] | null };
+      const noFeeStudents = (feeCheck ?? []).filter(s => !Number(s.fee_amount)).length;
       // Kuota memakai SEMUA siswa (aktif maupun nonaktif) — siswa keluar tetap memakai jatah.
       const { count: totalStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId);
       const todayStart = new Date(); todayStart.setHours(0,0,0,0);
@@ -90,7 +93,7 @@ export default function DashboardPage() {
       const overdueCount = (unpaid as { due_date: string }[] | null)?.filter(r => r.due_date && new Date(r.due_date) < new Date(new Date().setHours(0,0,0,0))).length ?? 0;
       const { data: sessionsToday } = await supabase.from('sessions').select('id, subject, start_at, students(name)').eq('tenant_id', tenantId).gte('start_at', todayStart.toISOString()).lte('start_at', todayEnd.toISOString()).order('start_at').limit(5) as { data: Array<{ id: string; subject: string; start_at: string; students: { name: string } | null }> | null };
       if (!cancelled) {
-        setStats({ activeStudents: activeStudents ?? 0, upcomingSessions: upcomingSessions ?? 0, pendingReports: pendingReports ?? 0, unpaidTotal, overdueCount });
+        setStats({ activeStudents: activeStudents ?? 0, upcomingSessions: upcomingSessions ?? 0, pendingReports: pendingReports ?? 0, unpaidTotal, overdueCount, noFeeStudents });
         setSub(subscription);
         setQuota(subscription ? getQuotaInfo(totalStudents ?? 0, subscription.quotaLimit) : null);
         setTodaySessions((sessionsToday ?? []).map(s => ({ id: s.id, subject: s.subject, start_at: s.start_at, studentName: s.students?.name ?? '-' })));
@@ -225,7 +228,18 @@ export default function DashboardPage() {
                 href="/dashboard/students"
               />
             )}
-            {stats.upcomingSessions === 0 && stats.pendingReports === 0 && !loading && !(quota && (quota.isNearlyFull || quota.isFull)) ? <p className="text-sm text-slate-500 text-center py-8">Semua beres — tidak ada tindakan tertunda.</p> : null}
+            {stats.noFeeStudents > 0 && (
+              <ActionItem
+                iconBg="bg-warning-500"
+                iconColor="text-warning-600"
+                icon="ti-tag-off"
+                title={`${stats.noFeeStudents} siswa belum punya tarif`}
+                description="Tanpa tarif, Auto-Generate membuat tagihan Rp 0. Lengkapi tarifnya atau pilih dari katalog."
+                actionLabel="Lengkapi Tarif"
+                href="/dashboard/students"
+              />
+            )}
+            {stats.upcomingSessions === 0 && stats.pendingReports === 0 && stats.noFeeStudents === 0 && !loading && !(quota && (quota.isNearlyFull || quota.isFull)) ? <p className="text-sm text-slate-500 text-center py-8">Semua beres — tidak ada tindakan tertunda.</p> : null}
             {stats.pendingReports === 0 && stats.upcomingSessions > 0 && !(quota && (quota.isNearlyFull || quota.isFull)) ? <ActionItem iconBg="bg-brand-500" iconColor="text-brand-600" icon="ti-calendar-check" title="Jadwal menanti" description={`${stats.upcomingSessions} sesi terjadwal hari ini.`} actionLabel="Lihat Jadwal" href="/dashboard/schedule" /> : null}
           </div>
         </div>

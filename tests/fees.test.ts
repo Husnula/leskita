@@ -1,0 +1,138 @@
+import { describe, it, expect } from "vitest";
+import { buildMonthlyDrafts, splitShare, type PlanRow, type StudentRow } from "../src/lib/fees";
+
+const plan = (over: Partial<PlanRow>): PlanRow => ({
+  id: "p1",
+  name: "Privat SMA",
+  amount: 400000,
+  billing_type: "MONTHLY",
+  group_billing: "PER_STUDENT",
+  applies_to: "ANY",
+  ...over,
+});
+
+const student = (over: Partial<StudentRow>): StudentRow => ({
+  id: "s1",
+  name: "Siswa A",
+  fee_amount: 0,
+  fee_type: "MONTHLY",
+  pricing_plan_id: null,
+  ...over,
+});
+
+const usage = (entries: Record<string, number>) => new Map(Object.entries(entries));
+
+describe("splitShare", () => {
+  it("membagi rata dan membulatkan ke atas", () => {
+    expect(splitShare(600000, 3)).toBe(200000);
+    expect(splitShare(5000, 3)).toBe(1667);
+  });
+  it("tidak membagi kalau hanya satu anak", () => {
+    expect(splitShare(600000, 1)).toBe(600000);
+    expect(splitShare(600000, 0)).toBe(600000);
+  });
+});
+
+describe("buildMonthlyDrafts", () => {
+  it("memakai nominal tarif untuk tarif per anak", () => {
+    const { drafts } = buildMonthlyDrafts(
+      [student({ pricing_plan_id: "p1", fee_amount: 999999 })],
+      [plan({})],
+      usage({ p1: 2 }),
+      new Set()
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].amount).toBe(400000);
+    expect(drafts[0].description).toContain("Privat SMA");
+  });
+
+  it("membagi tarif patungan ke jumlah siswa aktif di tarif itu", () => {
+    const { drafts } = buildMonthlyDrafts(
+      [
+        student({ id: "s1", pricing_plan_id: "p1" }),
+        student({ id: "s2", name: "Siswa B", pricing_plan_id: "p1" }),
+        student({ id: "s3", name: "Siswa C", pricing_plan_id: "p1" }),
+      ],
+      [plan({ amount: 600000, group_billing: "SPLIT_EQUAL" })],
+      usage({ p1: 3 }),
+      new Set()
+    );
+    expect(drafts.map((d) => d.amount)).toEqual([200000, 200000, 200000]);
+    expect(drafts[0].description).toContain("patungan 3 anak");
+  });
+
+  it("tidak membagi kalau tarif khusus individu", () => {
+    const { drafts } = buildMonthlyDrafts(
+      [student({ pricing_plan_id: "p1" })],
+      [plan({ amount: 600000, group_billing: "SPLIT_EQUAL", applies_to: "INDIVIDUAL" })],
+      usage({ p1: 3 }),
+      new Set()
+    );
+    expect(drafts[0].amount).toBe(600000);
+  });
+
+  it("memakai nominal siswa kalau tanpa tarif katalog", () => {
+    const { drafts } = buildMonthlyDrafts(
+      [student({ fee_amount: 275000 })],
+      [],
+      usage({}),
+      new Set()
+    );
+    expect(drafts[0].amount).toBe(275000);
+    expect(drafts[0].description).toBe("Les Bulanan");
+  });
+
+  it("melewati siswa bertarif per sesi", () => {
+    const { drafts, skipped } = buildMonthlyDrafts(
+      [student({ pricing_plan_id: "p1" })],
+      [plan({ billing_type: "PER_SESSION", amount: 75000 })],
+      usage({ p1: 1 }),
+      new Set()
+    );
+    expect(drafts).toHaveLength(0);
+    expect(skipped.perSession).toHaveLength(1);
+  });
+
+  it("melewati siswa yang tarifnya belum diisi", () => {
+    const { drafts, skipped } = buildMonthlyDrafts(
+      [student({ fee_amount: 0 })],
+      [],
+      usage({}),
+      new Set()
+    );
+    expect(drafts).toHaveLength(0);
+    expect(skipped.noFee).toHaveLength(1);
+  });
+
+  it("melewati siswa yang sudah punya tagihan periode ini", () => {
+    const { drafts, skipped } = buildMonthlyDrafts(
+      [student({ id: "s1", fee_amount: 300000 })],
+      [],
+      usage({}),
+      new Set(["s1"])
+    );
+    expect(drafts).toHaveLength(0);
+    expect(skipped.existing).toHaveLength(1);
+  });
+
+  it("mencampur beberapa tarif dalam satu periode", () => {
+    const { drafts, skipped } = buildMonthlyDrafts(
+      [
+        student({ id: "s1", name: "A", pricing_plan_id: "p1" }),
+        student({ id: "s2", name: "B", pricing_plan_id: "p1" }),
+        student({ id: "s3", name: "C", pricing_plan_id: "p2" }),
+        student({ id: "s4", name: "D", fee_amount: 0 }),
+      ],
+      [
+        plan({ id: "p1", amount: 600000, group_billing: "SPLIT_EQUAL" }),
+        plan({ id: "p2", name: "Per Sesi", amount: 75000, billing_type: "PER_SESSION" }),
+      ],
+      usage({ p1: 2, p2: 1 }),
+      new Set()
+    );
+    expect(drafts).toHaveLength(2);
+    expect(drafts.every((d) => d.amount === 300000)).toBe(true);
+    expect(skipped.perSession).toHaveLength(1);
+    expect(skipped.noFee).toHaveLength(1);
+  });
+});

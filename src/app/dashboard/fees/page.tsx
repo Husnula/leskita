@@ -15,6 +15,14 @@ const PAGE_SIZE = 10;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 type FeeRow = { id: string; invoice_no: string | null; period: string; amount: number; status: string; due_date: string; created_at: string | null; description: string; students: { name: string; parent_phone: string | null } | null };
 type StudentOpt = { id: string; name: string; fee_amount: number };
+type GenNote = { student: string; reason: string };
+type GenSummary = {
+  created: number;
+  total: number;
+  period?: string;
+  dueDate?: string;
+  skipped: { perSession: GenNote[]; noFee: GenNote[]; existing: GenNote[] };
+};
 export default function FeesPage() {
   const { toast, confirm } = useFeedback();
   const [fees, setFees] = useState<FeeRow[]>([]);
@@ -31,6 +39,7 @@ export default function FeesPage() {
   const [paymentInstructions, setPaymentInstructions] = useState("Silakan transfer ke rekening BCA 1234567890 a.n Pengajar");
   const [waTemplate, setWaTemplate] = useState("");
   const [formData, setFormData] = useState({ student_id: "", period: dayjs().format("YYYY-MM"), description: "Tagihan Les Bulanan", amount: 0, due_date: dayjs().add(10, 'day').format("YYYY-MM-DD") });
+  const [genSummary, setGenSummary] = useState<GenSummary | null>(null);
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
@@ -100,30 +109,29 @@ export default function FeesPage() {
   const buildWaMessage = (fee: FeeRow) => buildFeeWaMessage(fee, { whatsapp_template: waTemplate, payment_instructions: paymentInstructions });
   const generateAutoFees = async () => {
     if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
-    if (!(await confirm({ title: "Auto-Generate Tagihan", message: "Buat tagihan otomatis untuk semua siswa aktif bulan ini yang belum punya tagihan?", confirmLabel: "Ya, Buat Tagihan", danger: false }))) return;
+    if (!(await confirm({ title: "Auto-Generate Tagihan", message: "Buat tagihan bulan ini untuk semua siswa aktif yang belum punya tagihan? Nominal diambil dari tarif masing-masing siswa.", confirmLabel: "Ya, Buat Tagihan", danger: false }))) return;
     setIsSubmitting(true);
     try {
-      const currentPeriod = dayjs().format("YYYY-MM");
-      const { data: activeStudents } = await supabase.from('students').select('*').eq('tenant_id', tenantId).eq('status', 'ACTIVE') as { data: { id: string; fee_amount: number; fee_type?: string | null }[] | null };
-      if (!activeStudents?.length) return toast("Tidak ada siswa aktif.", "info");
-      // Siswa bertarif per sesi ditagih dari kehadiran, bukan tagihan bulanan flat.
-      const monthlyStudents = activeStudents.filter(s => s.fee_type !== 'PER_SESSION');
-      const perSessionCount = activeStudents.length - monthlyStudents.length;
-      const { data: existingFees } = await supabase.from('fees').select('student_id').eq('tenant_id', tenantId).eq('period', currentPeriod) as { data: { student_id: string }[] | null };
-      const existingIds = new Set((existingFees ?? []).map(f => f.student_id));
-      const toBill = monthlyStudents.filter(s => !existingIds.has(s.id));
-      if (toBill.length === 0) {
-        return toast(
-          perSessionCount > 0
-            ? `Tidak ada tagihan baru. ${perSessionCount} siswa bertarif per sesi dilewati (ditagih dari kehadiran).`
-            : "Semua sudah punya tagihan periode ini.",
-          "info"
-        );
-      }
-      const payload = toBill.map(s => ({ tenant_id: tenantId, student_id: s.id, period: currentPeriod, description: "Tagihan Les Bulanan (Otomatis)", amount: s.fee_amount || 0, due_date: dayjs().add(10, 'day').format("YYYY-MM-DD"), status: 'UNPAID', invoice_no: generateInvoiceNo() }));
-      const { error } = await supabase.from('fees').insert(payload as never);
-      if (error) throw error;
-      toast(`Berhasil membuat ${payload.length} tagihan!${perSessionCount > 0 ? ` ${perSessionCount} siswa per sesi dilewati.` : ""}`, "success"); fetchData();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Sesi login tidak ditemukan. Coba muat ulang halaman.");
+
+      const res = await fetch("/api/fees/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ period: dayjs().format("YYYY-MM") }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.message || "Gagal membuat tagihan.");
+
+      setGenSummary(result as GenSummary);
+      const skippedTotal = result.skipped.perSession.length + result.skipped.noFee.length + result.skipped.existing.length;
+      toast(
+        result.created > 0
+          ? `${result.created} tagihan dibuat (${formatRupiah(result.total)}).${skippedTotal > 0 ? ` ${skippedTotal} siswa dilewati — lihat rinciannya.` : ""}`
+          : result.message,
+        result.created > 0 ? "success" : "info"
+      );
+      if (result.created > 0) fetchData();
     } catch (err: unknown) { logger.error("auto fees", err); toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const isOverdue = (f: FeeRow) => f.status !== 'PAID' && dayjs(f.due_date).isBefore(dayjs(), 'day');
@@ -137,6 +145,41 @@ export default function FeesPage() {
           <button onClick={() => setIsModalOpen(true)} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-file-invoice text-lg" />Buat Tagihan</button>
         </div>
       </div>
+      {genSummary && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm animate-fade-in-up">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                <i className="ti ti-sparkles text-brand-500 text-lg" />
+                Hasil Auto-Generate {genSummary.period}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {genSummary.created > 0
+                  ? `${genSummary.created} tagihan · total ${formatRupiah(genSummary.total)}${genSummary.dueDate ? ` · jatuh tempo ${dayjs(genSummary.dueDate).format('DD MMM YYYY')}` : ""}`
+                  : "Tidak ada tagihan baru dibuat."}
+              </p>
+            </div>
+            <button onClick={() => setGenSummary(null)} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400 shrink-0"><i className="ti ti-x" /></button>
+          </div>
+          {(genSummary.skipped.perSession.length > 0 || genSummary.skipped.noFee.length > 0 || genSummary.skipped.existing.length > 0) && (
+            <div className="mt-4 grid gap-2 sm:grid-cols-3">
+              {[
+                { key: "noFee", label: "Tarif belum diisi", tone: "warning", notes: genSummary.skipped.noFee },
+                { key: "perSession", label: "Per sesi (ditagih dari absensi)", tone: "brand", notes: genSummary.skipped.perSession },
+                { key: "existing", label: "Sudah punya tagihan", tone: "slate", notes: genSummary.skipped.existing },
+              ].map((group) => group.notes.length === 0 ? null : (
+                <div key={group.key} className={`rounded-xl border p-3 ${group.tone === "warning" ? "border-warning-200 bg-warning-50/60" : group.tone === "brand" ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50"}`}>
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">{group.label} ({group.notes.length})</div>
+                  <div className="mt-1 text-xs text-slate-700 leading-relaxed">
+                    {group.notes.slice(0, 5).map(n => n.student).join(", ")}
+                    {group.notes.length > 5 && ` +${group.notes.length - 5} lainnya`}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
         <div className="flex flex-col sm:flex-row justify-between items-center px-6 py-5 border-b border-slate-100 gap-4 bg-slate-50/50">
           <div className="relative w-full sm:max-w-md">
@@ -149,16 +192,17 @@ export default function FeesPage() {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[1000px]">
-            <thead><tr className="border-b border-slate-100 bg-slate-50/50">{["No. Tagihan","Nama Siswa","Periode","Jatuh Tempo","Nominal","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase text-slate-400 ${i===6?'text-right':''}`}>{h}</th>)}</tr></thead>
+            <thead><tr className="border-b border-slate-100 bg-slate-50/50">{["No. Tagihan","Nama Siswa","Keterangan","Periode","Jatuh Tempo","Nominal","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase text-slate-400 ${i===7?'text-right':''}`}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100/80">
-              {loading ? Array.from({length:4}).map((_,i)=><tr key={i}><td colSpan={7} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td></tr>)
-              : fees.length===0 ? <tr><td colSpan={7} className="p-20 text-center"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-slate-100"><i className="ti ti-receipt-2 text-3xl text-slate-300" /></div><h3 className="text-lg font-bold text-slate-700">Tidak ada tagihan</h3><p className="text-slate-500 text-sm max-w-[250px] mx-auto mt-1">Sesuaikan filter atau buat tagihan baru.</p></td></tr>
+              {loading ? Array.from({length:4}).map((_,i)=><tr key={i}><td colSpan={8} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td></tr>)
+              : fees.length===0 ? <tr><td colSpan={8} className="p-20 text-center"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-slate-100"><i className="ti ti-receipt-2 text-3xl text-slate-300" /></div><h3 className="text-lg font-bold text-slate-700">Tidak ada tagihan</h3><p className="text-slate-500 text-sm max-w-[250px] mx-auto mt-1">Sesuaikan filter atau buat tagihan baru.</p></td></tr>
               : fees.map(fee => {
                 const overdue = isOverdue(fee);
                 return (
                   <tr key={fee.id} className={`hover:bg-slate-50/80 group ${overdue ? 'bg-danger-50/30' : ''}`}>
                     <td className="px-6 py-4 font-mono text-sm font-semibold text-brand-600">{fee.invoice_no}</td>
                     <td className="px-6 py-4 font-semibold text-slate-800 text-sm">{fee.students?.name}</td>
+                    <td className="px-6 py-4 text-xs text-slate-500 max-w-[220px] truncate" title={fee.description}>{fee.description}</td>
                     <td className="px-6 py-4 text-sm text-slate-600">{fee.period}</td>
                     <td className={`px-6 py-4 text-sm font-medium ${overdue ? 'text-danger-600 font-bold' : 'text-slate-600'}`}>{dayjs(fee.due_date).format('DD MMM YYYY')}{overdue && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-danger-500 text-white">OVERDUE</span>}</td>
                     <td className="px-6 py-4 text-sm font-bold text-slate-800">{formatRupiah(fee.amount)}</td>
