@@ -193,6 +193,10 @@ export async function POST(request: Request) {
     // atau fee per siswa jika hanya 1.
     const familyTotal = new Map<string, number>(); // total amount per family
     const familyDiscount = new Map<string, number>(); // total discount per family
+    const billedFamilyGroups = new Map<
+      string,
+      { student_id: string; student_name: string; amount: number; discount: number; description: string }[]
+    >();
 
     for (let i = 0; i < activeStudents.length; i++) {
       const s = activeStudents[i];
@@ -208,23 +212,23 @@ export async function POST(request: Request) {
       if (!familyDiscount.has(fam)) familyDiscount.set(fam, 0);
       
       familyTotal.set(fam, familyTotal.get(fam)! + draft.amount);
-      familyDiscount.set(fam, familyDiscount.get(fam)! + (activeStudents[i].discount_amount || 0));
+      familyDiscount.set(fam, familyDiscount.get(fam)! + (Number(activeStudents[i].discount_amount) || 0));
       
-      if (!familyGroups.has(fam)) familyGroups.set(fam, []);
-      familyGroups.get(fam)!.push({
+      if (!billedFamilyGroups.has(fam)) billedFamilyGroups.set(fam, []);
+      billedFamilyGroups.get(fam)!.push({
         student_id: s.id,
         student_name: s.name,
         amount: draft.amount,
-        discount: activeStudents[i].discount_amount || 0,
+        discount: Number(activeStudents[i].discount_amount) || 0,
         description: draft.description,
       });
     }
 
     // Buat fee per family group
-    const monthlyPayload: Array<{ [key: string]: unknown }> = [];
+    let monthlyCreated = 0;
     let monthlyTotal = 0;
 
-    for (const [famId, groupStudents] of familyGroups) {
+    for (const [famId, groupStudents] of billedFamilyGroups) {
       if (groupStudents.length === 0) continue;
 
       const totalAmount = familyTotal.get(famId)!;
@@ -232,8 +236,11 @@ export async function POST(request: Request) {
       const finalAmount = Math.max(totalAmount - discountTotal, 0);
 
       // Buat deskripsi yang mengisi nama semua siswa di group
-      const descParts = groupStudents.map((s) => `${activeStudents[s].student_name}: ${formatRupiah(activeStudents[s].fee_amount)}`);
-      const description = `${descParts.join(" | ")} | (kelompok ${groupStudents.length} anak)`;
+      const descParts = groupStudents.map((gs) => `${gs.student_name}: ${formatRupiah(gs.amount)}`);
+      const description =
+        groupStudents.length > 1
+          ? `${descParts.join(" | ")} | (kelompok ${groupStudents.length} anak)`
+          : groupStudents[0].description;
 
       // Tambah info potongan jika ada
       const dfTotal = familyDiscount.get(famId)!;
@@ -272,14 +279,15 @@ export async function POST(request: Request) {
       if (!feeData) throw new Error("Fee ID not found after insert");
 
       const feeId = feeData.id;
+      monthlyCreated += 1;
       monthlyTotal += finalAmount;
 
       // Buat linking ke setiap student di family via fee_student_link
-      const linkPayload = groupStudents.map((s) => ({
+      const linkPayload = groupStudents.map((gs) => ({
         fee_id: feeId,
-        student_id: activeStudents[s].id,
-        amount: activeStudents[s].fee_amount,
-        discount_amount: activeStudents[s].discount_amount || 0,
+        student_id: gs.student_id,
+        amount: gs.amount,
+        discount_amount: gs.discount,
       }));
       await supabaseAdmin.from("fee_student_link").insert(linkPayload as never);
     }
@@ -314,8 +322,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      created: monthlyPayload.length + perSessionCreated,
-      monthlyCreated: monthlyPayload.length,
+      created: monthlyCreated + perSessionCreated,
+      monthlyCreated,
       monthlyTotal,
       perSession: {
         ready: perSessionReady,
@@ -329,7 +337,7 @@ export async function POST(request: Request) {
       period,
       dueDate,
       skipped: monthly.skipped,
-      message: `${monthlyPayload.length + perSessionCreated} tagihan dibuat.`,
+      message: `${monthlyCreated + perSessionCreated} tagihan dibuat.`,
     });
   } catch (error: unknown) {
     return NextResponse.json(

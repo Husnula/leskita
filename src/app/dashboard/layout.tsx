@@ -15,6 +15,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [tenantStatus, setTenantStatus] = useState<string>("");
   const [tenantSub, setTenantSub] = useState<SubscriptionInfo | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifs, setNotifs] = useState<NotifItem[]>([]);
   const [notifCount, setNotifCount] = useState(0);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -137,12 +138,82 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         })}</nav>
         <div className="p-4 mt-auto"><div className="bg-white/5 rounded-2xl p-4 border border-white/10 flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-slate-700 to-slate-800 flex items-center justify-center text-[15px] font-bold text-white border border-white/10">{user?.email?.charAt(0).toUpperCase() || 'U'}</div><div className="flex flex-col min-w-0 flex-1"><div className="text-[13px] text-white font-semibold truncate">{user?.email?.split('@')[0] || 'User'}</div><div className="text-[11px] text-slate-400 truncate">{user?.email}</div></div></div></div>
       </aside>
-      <nav className="md:hidden fixed bottom-0 left-0 w-full bg-white border-t border-slate-200 flex items-center justify-around px-2 pb-safe pt-2 z-50 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
-        {activeMenuItems.map((item) => {
-          const isActive = pathname === item.href;
-          return <Link key={item.href} href={item.href} className={`flex flex-col items-center justify-center w-full py-2 gap-1 rounded-xl ${isActive ? 'text-brand-600' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'}`}><i className={`ti ${item.icon} text-[22px] ${isActive ? 'scale-110' : ''}`} /><span className={`text-[10px] font-semibold ${isActive ? 'opacity-100' : 'opacity-70'}`}>{item.label}</span></Link>;
-        })}
+      <nav className="md:hidden fixed bottom-0 left-0 w-full bg-white border-t border-slate-200 flex items-center justify-around px-2 pb-safe pt-1.5 z-50 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
+        {role === 'ADMIN' ? (
+          adminMenuItems.map((item) => {
+            const isActive = pathname === item.href;
+            return (
+              <Link key={item.href} href={item.href} className={`flex flex-col items-center justify-center w-full py-2 gap-1 rounded-xl ${isActive ? 'text-brand-600' : 'text-slate-500 hover:text-slate-700'}`}>
+                <i className={`ti ${item.icon} text-[22px]`} />
+                <span className="text-[11px] font-semibold">{item.label}</span>
+              </Link>
+            );
+          })
+        ) : (
+          <>
+            {[
+              { icon: "ti-layout-dashboard", label: "Home", href: "/dashboard" },
+              { icon: "ti-users", label: "Siswa", href: "/dashboard/students" },
+              { icon: "ti-calendar", label: "Jadwal", href: "/dashboard/schedule" },
+              { icon: "ti-file-invoice", label: "Tagihan", href: "/dashboard/fees" },
+            ].map((item) => {
+              const isActive = pathname === item.href;
+              return (
+                <Link key={item.href} href={item.href} onClick={() => setMobileMenuOpen(false)} className={`flex flex-col items-center justify-center w-full py-2 gap-1 rounded-xl ${isActive ? 'text-brand-600' : 'text-slate-500 hover:text-slate-700'}`}>
+                  <i className={`ti ${item.icon} text-[22px]`} />
+                  <span className="text-[11px] font-semibold">{item.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className={`flex flex-col items-center justify-center w-full py-2 gap-1 rounded-xl ${
+                mobileMenuOpen || ['/dashboard/classes', '/dashboard/attendance', '/dashboard/pricing', '/dashboard/reports', '/dashboard/settings'].includes(pathname)
+                  ? 'text-brand-600'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <i className={`ti ${mobileMenuOpen ? 'ti-x' : 'ti-apps'} text-[22px]`} />
+              <span className="text-[11px] font-semibold">Menu</span>
+            </button>
+          </>
+        )}
       </nav>
+      {mobileMenuOpen && role !== 'ADMIN' && (
+        <div className="md:hidden fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setMobileMenuOpen(false)}>
+          <div className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl border border-slate-100 animate-fade-in-up" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-base font-bold text-slate-900">Semua Menu</span>
+              <button type="button" onClick={() => setMobileMenuOpen(false)} className="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+                <i className="ti ti-x text-lg" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {teacherMenuItems.map((item) => {
+                const isActive = pathname === item.href;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex flex-col items-center justify-center gap-2 p-3 rounded-2xl border transition-colors ${
+                      isActive
+                        ? 'bg-brand-50 border-brand-200 text-brand-700'
+                        : 'bg-slate-50/70 border-slate-100 text-slate-700 hover:bg-brand-50/50'
+                    }`}
+                  >
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isActive ? 'bg-brand-600 text-white' : 'bg-white text-brand-600 border border-slate-100'}`}>
+                      <i className={`ti ${item.icon} text-xl`} />
+                    </div>
+                    <span className="text-xs font-semibold text-center">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex-1 flex flex-col overflow-hidden h-screen min-w-0 bg-surface">
         <header className="h-[64px] md:h-[76px] bg-white/80 backdrop-blur-md border-b border-slate-200 flex items-center px-4 md:px-8 gap-4 md:gap-6 shrink-0 sticky top-0 z-10">
           <div className="flex md:hidden items-center gap-2 mr-auto"><img src="/logo-icon.svg" alt="LesKita" className="w-8 h-8 rounded-lg" /><div className="text-lg font-bold text-slate-800 tracking-tight">LesKita</div></div>

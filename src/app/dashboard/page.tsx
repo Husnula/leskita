@@ -167,12 +167,29 @@ export default function DashboardPage() {
       </div>
 
       <div className="block md:hidden">
-        <h2 className="text-lg font-bold text-slate-800 mb-4 px-1">Menu Utama</h2>
-        <div className="grid grid-cols-2 gap-4">
-          <GridMenuCard icon="ti-users" label="Data Siswa" href="/dashboard/students" bgClass="bg-brand-50 border border-brand-100" iconClass="text-brand-600" />
-          <GridMenuCard icon="ti-calendar-event" label="Jadwal Sesi" href="/dashboard/schedule" bgClass="bg-brand-50 border border-brand-100" iconClass="text-brand-600" />
-          <GridMenuCard icon="ti-receipt" label="Tagihan" href="/dashboard/fees" bgClass="bg-brand-50 border border-brand-100" iconClass="text-brand-600" />
-          <GridMenuCard icon="ti-settings" label="Pengaturan" href="/dashboard/settings" bgClass="bg-brand-50 border border-brand-100" iconClass="text-brand-600" />
+        <h2 className="text-base font-bold text-slate-800 mb-3 px-1">Menu Utama</h2>
+        <div className="grid grid-cols-4 gap-2.5">
+          {[
+            { icon: "ti-users", label: "Siswa", href: "/dashboard/students" },
+            { icon: "ti-category", label: "Kelas", href: "/dashboard/classes" },
+            { icon: "ti-calendar-event", label: "Jadwal", href: "/dashboard/schedule" },
+            { icon: "ti-clipboard-check", label: "Absensi", href: "/dashboard/attendance" },
+            { icon: "ti-tag", label: "Tarif", href: "/dashboard/pricing" },
+            { icon: "ti-file-analytics", label: "Laporan", href: "/dashboard/reports" },
+            { icon: "ti-file-invoice", label: "Tagihan", href: "/dashboard/fees" },
+            { icon: "ti-settings", label: "Akun", href: "/dashboard/settings" },
+          ].map((m) => (
+            <Link
+              key={m.href}
+              href={m.href}
+              className="flex flex-col items-center justify-center gap-2 bg-white py-3.5 px-2 rounded-2xl border border-slate-100 shadow-sm active:scale-95 transition-transform"
+            >
+              <div className="w-11 h-11 rounded-xl bg-brand-50 border border-brand-100 flex items-center justify-center text-brand-600">
+                <i className={`ti ${m.icon} text-xl`} />
+              </div>
+              <span className="text-xs font-semibold text-slate-700 text-center">{m.label}</span>
+            </Link>
+          ))}
         </div>
       </div>
 
