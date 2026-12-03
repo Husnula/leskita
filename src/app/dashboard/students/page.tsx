@@ -4,6 +4,7 @@ import { supabase } from "@/lib/supabase";
 import { useDebounce } from "@/lib/useDebounce";
 import { logger } from "@/lib/logger";
 import { useFeedback } from "@/components/UiFeedback";
+import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscription";
 type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; status: string; created_at: string | null; };
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
@@ -22,6 +23,7 @@ export default function StudentsPage() {
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,6 +52,21 @@ export default function StudentsPage() {
   }, [debouncedSearch, statusFilter, page]);
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { setPage(1); }, [debouncedSearch, statusFilter]);
+  // Pemakaian kuota = SEMUA siswa (aktif + nonaktif), dihitung sekali per tenant.
+  useEffect(() => {
+    if (!tenantId) return;
+    (async () => {
+      const { data: tenantRow } = await supabase
+        .from('tenants')
+        .select('status, trial_end, subscription_end, extra_students, plan:plan_id(name, student_limit)')
+        .eq('id', tenantId)
+        .single() as { data: ({ status: string; trial_end: string | null; subscription_end: string | null; extra_students: number | null; plan: { name: string; student_limit: number } | null }) | null };
+      if (!tenantRow) return;
+      const sub = getSubscriptionInfo(tenantRow);
+      const { count } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId);
+      setQuota(getQuotaInfo(count ?? 0, sub.quotaLimit));
+    })();
+  }, [tenantId]);
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: name === "fee_amount" ? Number(value) : value }));
@@ -104,7 +121,20 @@ export default function StudentsPage() {
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Data Siswa</h1><p className="text-sm text-slate-500 mt-1">Kelola murid, jenjang, mapel, dan kontak wali.</p></div>
-        <button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold shadow-md flex items-center justify-center gap-2"><i className="ti ti-user-plus text-lg" />Tambah Siswa</button>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          {quota && (
+            <div className={`px-3.5 py-2 rounded-xl border text-xs font-semibold ${
+              quota.isFull ? 'bg-danger-50 border-danger-200 text-danger-700'
+                : quota.isNearlyFull ? 'bg-warning-50 border-warning-200 text-warning-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}>
+              <i className="ti ti-users mr-1.5" />
+              Kuota {quota.used}/{quota.limit} siswa
+              {quota.remaining > 0 && <span className="font-normal opacity-70"> · sisa {quota.remaining}</span>}
+            </div>
+          )}
+          <button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold shadow-md flex items-center justify-center gap-2"><i className="ti ti-user-plus text-lg" />Tambah Siswa</button>
+        </div>
       </div>
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
         <div className="flex flex-col sm:flex-row justify-between items-center px-6 py-5 border-b border-slate-100 gap-4 bg-slate-50/50">

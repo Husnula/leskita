@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { useFeedback } from "@/components/UiFeedback";
 import { buildWaLink } from "@/lib/whatsapp";
+import { getSubscriptionInfo, getQuotaInfo } from "@/lib/subscription";
 
 const inputClass =
   "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
@@ -24,14 +25,6 @@ type TenantRow = {
   profiles: { name: string | null; email: string | null; role: string }[] | null;
 };
 
-function getExpiryInfo(t: TenantRow) {
-  const rawEnd = t.status === "TRIAL" ? t.trial_end : t.subscription_end || t.trial_end;
-  const daysLeft = rawEnd ? Math.ceil((new Date(rawEnd).getTime() - Date.now()) / 86400000) : null;
-  const isExpired = t.status === "SUSPENDED" || (daysLeft !== null && daysLeft < 0);
-  const isExpiringSoon = !isExpired && daysLeft !== null && daysLeft <= 7;
-  return { rawEnd, daysLeft, isExpired, isExpiringSoon };
-}
-
 function toDateInputValue(d: Date) {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -50,7 +43,7 @@ function buildFollowupWaLink(t: TenantRow) {
   const teacher = t.profiles?.find((p) => p.role === "TEACHER") || t.profiles?.[0];
   const name = teacher?.name || t.workspace_name || "Kak";
   const planName = t.plan?.name || "Pro";
-  const { rawEnd, daysLeft, isExpired, isExpiringSoon } = getExpiryInfo(t);
+  const { rawEnd, daysLeft, isExpired, isExpiringSoon } = getSubscriptionInfo(t);
   const endDateFormatted = rawEnd
     ? new Date(rawEnd).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })
     : "";
@@ -74,6 +67,7 @@ export default function AdminTeachers() {
   const [loading, setLoading] = useState(true);
   const [tenants, setTenants] = useState<TenantRow[]>([]);
   const [plans, setPlans] = useState<PlanItem[]>([]);
+  const [studentUsage, setStudentUsage] = useState<Record<string, number>>({});
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedTenant, setSelectedTenant] = useState<TenantRow | null>(null);
@@ -117,12 +111,26 @@ export default function AdminTeachers() {
         .order("created_at", { ascending: false });
 
       if (error) throw error;
-      if (data) setTenants(data as unknown as TenantRow[]);
+      if (data) {
+        setTenants(data as unknown as TenantRow[]);
+        await fetchStudentUsage((data as unknown as TenantRow[]).map((t) => t.id));
+      }
     } catch (error: unknown) {
       console.error("Error fetching tenants:", error);
     } finally {
       setLoading(false);
     }
+  };
+
+  // Pemakaian kuota = SEMUA siswa (aktif maupun keluar), karena jatah tetap terpakai.
+  const fetchStudentUsage = async (tenantIds: string[]) => {
+    if (tenantIds.length === 0) return;
+    const { data } = await supabase.from("students").select("tenant_id").in("tenant_id", tenantIds);
+    const usage: Record<string, number> = {};
+    (data as { tenant_id: string }[] | null)?.forEach((row) => {
+      usage[row.tenant_id] = (usage[row.tenant_id] || 0) + 1;
+    });
+    setStudentUsage(usage);
   };
 
   const fetchPlans = async () => {
@@ -135,7 +143,7 @@ export default function AdminTeachers() {
 
   const openEditModal = (tenant: TenantRow) => {
     setSelectedTenant(tenant);
-    const { rawEnd } = getExpiryInfo(tenant);
+    const { rawEnd } = getSubscriptionInfo(tenant);
     setEditForm({
       plan_id: tenant.plan_id || "",
       status: tenant.status,
@@ -268,14 +276,14 @@ export default function AdminTeachers() {
     }
   };
 
-  const expiringCount = tenants.filter((t) => getExpiryInfo(t).isExpiringSoon).length;
-  const expiredCount = tenants.filter((t) => getExpiryInfo(t).isExpired).length;
+  const expiringCount = tenants.filter((t) => getSubscriptionInfo(t).isExpiringSoon).length;
+  const expiredCount = tenants.filter((t) => getSubscriptionInfo(t).isExpired).length;
 
   const filteredTenants = tenants
     .filter((t) => {
       if (filterStatus === "ALL") return true;
-      if (filterStatus === "EXPIRING") return getExpiryInfo(t).isExpiringSoon;
-      if (filterStatus === "EXPIRED") return getExpiryInfo(t).isExpired;
+      if (filterStatus === "EXPIRING") return getSubscriptionInfo(t).isExpiringSoon;
+      if (filterStatus === "EXPIRED") return getSubscriptionInfo(t).isExpired;
       return t.status === filterStatus;
     })
     .filter(
@@ -363,11 +371,10 @@ export default function AdminTeachers() {
             const teacherProfile =
               tenant.profiles?.find((p) => p.role === "TEACHER") || tenant.profiles?.[0];
             const teacherName = teacherProfile?.name || "Belum diisi";
-            const { rawEnd, daysLeft, isExpired, isExpiringSoon } = getExpiryInfo(tenant);
+            const { rawEnd, daysLeft, isExpired, isExpiringSoon, quotaLimit } = getSubscriptionInfo(tenant);
             const waUrl = buildFollowupWaLink(tenant);
-            const baseLimit = tenant.plan?.student_limit ?? 5;
             const extra = Number(tenant.extra_students) || 0;
-            const totalLimit = baseLimit + extra;
+            const quota = getQuotaInfo(studentUsage[tenant.id] || 0, quotaLimit);
 
             const badgeClass = isExpired
               ? "bg-danger-50 text-danger-700"
@@ -425,8 +432,11 @@ export default function AdminTeachers() {
                       </span>
                     </div>
                     <div className="text-xs text-slate-600">
-                      Kuota: <strong className="text-slate-800">{totalLimit} siswa</strong>
+                      Kuota: <strong className="text-slate-800">{quota.limit} siswa</strong>
                       {extra > 0 && <span className="text-brand-700"> (+{extra} blok)</span>}
+                      <span className={quota.isFull ? "text-danger-700 font-semibold" : quota.isNearlyFull ? "text-warning-700 font-semibold" : ""}>
+                        {" "}· terpakai {quota.used}
+                      </span>
                     </div>
                     <div className="text-xs text-slate-600">
                       Masa aktif:{" "}

@@ -4,6 +4,14 @@ import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import { formatRupiah } from "@/lib/format";
 import { WHATSAPP_URL } from "@/lib/constants";
+import {
+  getSubscriptionInfo,
+  getQuotaInfo,
+  formatSubscriptionDate,
+  formatDaysLeft,
+  type SubscriptionInfo,
+  type QuotaInfo,
+} from "@/lib/subscription";
 
 type StatCardProps = { label: string; value: string | number; trend?: string; trendPositive?: boolean; icon: string; iconBg: string; iconColor: string };
 function StatCard({ label, value, trend, trendPositive, icon, iconBg, iconColor }: StatCardProps) {
@@ -51,7 +59,9 @@ function ActionItem({ iconBg, iconColor, icon, title, description, actionLabel, 
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState({ activeStudents: 0, upcomingSessions: 0, pendingReports: 0, unpaidTotal: 0, overdueCount: 0, trialDaysLeft: null as number | null, subDaysLeft: null as number | null, tenantStatus: "" as string });
+  const [stats, setStats] = useState({ activeStudents: 0, upcomingSessions: 0, pendingReports: 0, unpaidTotal: 0, overdueCount: 0 });
+  const [sub, setSub] = useState<SubscriptionInfo | null>(null);
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [todaySessions, setTodaySessions] = useState<{ id: string; subject: string; start_at: string; studentName: string }[]>([]);
   const [user, setUser] = useState<{ email?: string; user_metadata?: Record<string, string> } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -66,10 +76,11 @@ export default function DashboardPage() {
       const { data: profile } = await supabase.from('profiles').select('tenant_id').eq('id', session.user.id).single() as { data: { tenant_id: string } | null };
       const tenantId = profile?.tenant_id;
       if (!tenantId) { setLoading(false); return; }
-      const { data: tenantRow } = await supabase.from('tenants').select('status, trial_end, subscription_end').eq('id', tenantId).single() as { data: { status: string; trial_end: string | null; subscription_end: string | null } | null };
-      const trialDaysLeft = tenantRow?.trial_end ? Math.ceil((new Date(tenantRow.trial_end).getTime() - Date.now()) / 86400000) : null;
-      const subDaysLeft = tenantRow?.subscription_end ? Math.ceil((new Date(tenantRow.subscription_end).getTime() - Date.now()) / 86400000) : null;
+      const { data: tenantRow } = await supabase.from('tenants').select('status, trial_end, subscription_end, extra_students, plan:plan_id(name, student_limit, monthly_price)').eq('id', tenantId).single() as { data: ({ status: string; trial_end: string | null; subscription_end: string | null; extra_students: number | null; plan: { name: string; student_limit: number; monthly_price: number | null } | null }) | null };
+      const subscription = tenantRow ? getSubscriptionInfo(tenantRow) : null;
       const { count: activeStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'ACTIVE');
+      // Kuota memakai SEMUA siswa (aktif maupun nonaktif) — siswa keluar tetap memakai jatah.
+      const { count: totalStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId);
       const todayStart = new Date(); todayStart.setHours(0,0,0,0);
       const todayEnd = new Date(); todayEnd.setHours(23,59,59,999);
       const { count: upcomingSessions } = await supabase.from('sessions').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).gte('start_at', todayStart.toISOString()).lte('start_at', todayEnd.toISOString()).eq('status','SCHEDULED');
@@ -79,7 +90,9 @@ export default function DashboardPage() {
       const overdueCount = (unpaid as { due_date: string }[] | null)?.filter(r => r.due_date && new Date(r.due_date) < new Date(new Date().setHours(0,0,0,0))).length ?? 0;
       const { data: sessionsToday } = await supabase.from('sessions').select('id, subject, start_at, students(name)').eq('tenant_id', tenantId).gte('start_at', todayStart.toISOString()).lte('start_at', todayEnd.toISOString()).order('start_at').limit(5) as { data: Array<{ id: string; subject: string; start_at: string; students: { name: string } | null }> | null };
       if (!cancelled) {
-        setStats({ activeStudents: activeStudents ?? 0, upcomingSessions: upcomingSessions ?? 0, pendingReports: pendingReports ?? 0, unpaidTotal, overdueCount, trialDaysLeft, subDaysLeft, tenantStatus: tenantRow?.status ?? "" });
+        setStats({ activeStudents: activeStudents ?? 0, upcomingSessions: upcomingSessions ?? 0, pendingReports: pendingReports ?? 0, unpaidTotal, overdueCount });
+        setSub(subscription);
+        setQuota(subscription ? getQuotaInfo(totalStudents ?? 0, subscription.quotaLimit) : null);
         setTodaySessions((sessionsToday ?? []).map(s => ({ id: s.id, subject: s.subject, start_at: s.start_at, studentName: s.students?.name ?? '-' })));
         setLoading(false);
       }
@@ -91,16 +104,20 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 sm:space-y-8">
-      {stats.tenantStatus === 'TRIAL' && stats.trialDaysLeft !== null && (
-        <div className={`rounded-2xl px-5 py-4 flex items-center justify-between gap-4 border ${stats.trialDaysLeft <= 3 ? 'bg-danger-50 border-danger-200 text-danger-700' : 'bg-warning-50 border-warning-200 text-warning-700'}`}>
-          <div className="flex items-center gap-3"><i className={`ti ${stats.trialDaysLeft <= 0 ? 'ti-alert-triangle' : 'ti-clock-hour-4'} text-xl`} /><div><div className="text-sm font-bold">{stats.trialDaysLeft <= 0 ? 'Trial berakhir' : `Trial tersisa ${stats.trialDaysLeft} hari`}</div><div className="text-xs opacity-80">Hubungi admin untuk aktivasi. Cron suspend berjalan harian.</div></div></div>
-          <Link href="/dashboard/settings" className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 whitespace-nowrap">Lihat Paket</Link>
-        </div>
-      )}
-      {stats.tenantStatus === 'ACTIVE' && stats.subDaysLeft !== null && stats.subDaysLeft <= 7 && (
-        <div className="rounded-2xl px-5 py-4 flex items-center justify-between gap-4 border bg-warning-50 border-warning-200 text-warning-700">
-          <div className="flex items-center gap-3"><i className="ti ti-clock-hour-4 text-xl" /><div><div className="text-sm font-bold">{stats.subDaysLeft <= 0 ? 'Langganan berakhir hari ini' : `Langganan tersisa ${stats.subDaysLeft} hari`}</div><div className="text-xs opacity-80">Perpanjang lewat WhatsApp agar akun tetap aktif tanpa mode baca saja.</div></div></div>
-          <a href={WHATSAPP_URL} className="px-4 py-2 bg-white border border-warning-200 rounded-xl text-xs font-bold text-slate-700 whitespace-nowrap">Perpanjang</a>
+      {sub && sub.isExpiringSoon && (
+        <div className={`rounded-2xl px-5 py-4 flex items-center justify-between gap-4 border ${(sub.daysLeft ?? 0) <= 3 ? 'bg-danger-50 border-danger-200 text-danger-700' : 'bg-warning-50 border-warning-200 text-warning-700'}`}>
+          <div className="flex items-center gap-3">
+            <i className={`ti ${(sub.daysLeft ?? 0) <= 3 ? 'ti-alert-triangle' : 'ti-clock-hour-4'} text-xl`} />
+            <div>
+              <div className="text-sm font-bold">
+                {sub.isTrial ? 'Trial' : 'Langganan'} {sub.planName} berakhir {formatSubscriptionDate(sub.rawEnd)}
+              </div>
+              <div className="text-xs opacity-80">
+                {formatDaysLeft(sub.daysLeft)}. {sub.isTrial ? 'Hubungi admin untuk aktivasi.' : 'Perpanjang agar akun tidak masuk mode baca saja.'}
+              </div>
+            </div>
+          </div>
+          <a href={WHATSAPP_URL} className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 whitespace-nowrap">Perpanjang</a>
         </div>
       )}
       {stats.overdueCount > 0 && (
@@ -118,6 +135,27 @@ export default function DashboardPage() {
           </div>
           <h1 className="text-2xl sm:text-4xl font-bold text-white mb-2 tracking-tight">Halo, {displayName}!</h1>
           <p className="text-brand-100 text-sm sm:text-base max-w-md">Siap mengajar hari ini? Pantau aktivitas dan perkembangan siswa Anda dengan mudah.</p>
+          {sub && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-brand-50 text-xs font-semibold backdrop-blur-sm">
+                <i className={`ti ${sub.isExpired ? 'ti-lock' : 'ti-rosette'} text-brand-200`} />
+                {sub.isTrial ? 'Trial' : sub.planName}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-brand-50 text-xs font-semibold backdrop-blur-sm">
+                <i className="ti ti-calendar-event text-brand-200" />
+                {sub.hasEnd
+                  ? `${sub.isExpired ? 'berakhir' : 'aktif s.d.'} ${formatSubscriptionDate(sub.rawEnd)}`
+                  : 'tanpa batas tanggal'}
+                {sub.daysLeft !== null && sub.daysLeft >= 0 && !sub.isExpired ? ` · ${formatDaysLeft(sub.daysLeft)}` : ''}
+              </span>
+              {quota && (
+                <Link href="/dashboard/students" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-brand-50 text-xs font-semibold backdrop-blur-sm hover:bg-white/20">
+                  <i className="ti ti-users text-brand-200" />
+                  {quota.used}/{quota.limit} siswa
+                </Link>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -134,7 +172,7 @@ export default function DashboardPage() {
       <div>
         <h2 className="text-lg font-bold text-slate-800 mb-4 px-1 md:hidden">Ringkasan</h2>
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6">
-          <StatCard label="Siswa Aktif" value={loading ? "—" : stats.activeStudents} icon="ti-users" iconBg="bg-success-500" iconColor="text-success-600" />
+          <StatCard label="Siswa Aktif" value={loading ? "—" : stats.activeStudents} trend={quota ? `dari ${quota.limit}` : undefined} trendPositive={quota ? !quota.isFull : undefined} icon="ti-users" iconBg="bg-success-500" iconColor="text-success-600" />
           <StatCard label="Jadwal Hari Ini" value={loading ? "—" : stats.upcomingSessions} icon="ti-calendar-event" iconBg="bg-brand-500" iconColor="text-brand-600" />
           <StatCard label="Laporan Pending" value={loading ? "—" : stats.pendingReports} icon="ti-file-alert" iconBg="bg-danger-500" iconColor="text-danger-600" />
           <StatCard label="Tagihan Tertunda" value={loading ? "—" : formatRupiah(stats.unpaidTotal)} icon="ti-cash" iconBg="bg-warning-500" iconColor="text-warning-600" />
@@ -172,8 +210,19 @@ export default function DashboardPage() {
           <div className="px-6 py-5 border-b border-slate-100 bg-slate-50/50"><h2 className="text-lg font-bold text-slate-800">Perlu Tindakan</h2></div>
           <div className="p-4 sm:p-6 flex flex-col gap-4">
             {stats.pendingReports > 0 && <ActionItem iconBg="bg-danger-500" iconColor="text-danger-600" icon="ti-clock-exclamation" title={`${stats.pendingReports} Laporan Tertunda`} description="Isi laporan progres untuk sesi sebelumnya agar orang tua dapat memantau." actionLabel="Tinjau Sekarang" href="/dashboard/schedule" />}
-            {stats.upcomingSessions === 0 && stats.pendingReports === 0 && !loading ? <p className="text-sm text-slate-500 text-center py-8">Semua beres — tidak ada tindakan tertunda.</p> : null}
-            {stats.pendingReports === 0 && stats.upcomingSessions > 0 ? <ActionItem iconBg="bg-brand-500" iconColor="text-brand-600" icon="ti-calendar-check" title="Jadwal menanti" description={`${stats.upcomingSessions} sesi terjadwal hari ini.`} actionLabel="Lihat Jadwal" href="/dashboard/schedule" /> : null}
+            {quota && (quota.isNearlyFull || quota.isFull) && (
+              <ActionItem
+                iconBg={quota.isFull ? "bg-danger-500" : "bg-warning-500"}
+                iconColor={quota.isFull ? "text-danger-600" : "text-warning-600"}
+                icon="ti-users-minus"
+                title={quota.isFull ? `Kuota siswa penuh (${quota.used}/${quota.limit})` : `Kuota siswa hampir penuh (${quota.used}/${quota.limit})`}
+                description="Siswa nonaktif tetap dihitung. Tambah kuota atau upgrade paket agar bisa mendaftarkan siswa baru."
+                actionLabel="Tambah Kuota"
+                href="/dashboard/students"
+              />
+            )}
+            {stats.upcomingSessions === 0 && stats.pendingReports === 0 && !loading && !(quota && (quota.isNearlyFull || quota.isFull)) ? <p className="text-sm text-slate-500 text-center py-8">Semua beres — tidak ada tindakan tertunda.</p> : null}
+            {stats.pendingReports === 0 && stats.upcomingSessions > 0 && !(quota && (quota.isNearlyFull || quota.isFull)) ? <ActionItem iconBg="bg-brand-500" iconColor="text-brand-600" icon="ti-calendar-check" title="Jadwal menanti" description={`${stats.upcomingSessions} sesi terjadwal hari ini.`} actionLabel="Lihat Jadwal" href="/dashboard/schedule" /> : null}
           </div>
         </div>
       </div>

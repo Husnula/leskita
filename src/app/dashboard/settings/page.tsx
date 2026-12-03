@@ -2,6 +2,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { useFeedback } from "@/components/UiFeedback";
+import { WHATSAPP_URL } from "@/lib/constants";
+import { getSubscriptionInfo, getQuotaInfo, formatSubscriptionDate, formatDaysLeft, type SubscriptionInfo, type QuotaInfo } from "@/lib/subscription";
+import { formatRupiah } from "@/lib/format";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 const inputDisabledClass = "w-full px-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm text-slate-500 cursor-not-allowed font-medium";
 const areaClass = inputClass + " min-h-[90px]";
@@ -23,6 +26,7 @@ export default function SettingsPage() {
   const [tenantId, setTenantId] = useState("");
   const [profileData, setProfileData] = useState({ name: "", avatar_url: "" });
   const [tenantData, setTenantData] = useState({ workspace_name: "" });
+  const [billing, setBilling] = useState<{ sub: SubscriptionInfo; quota: QuotaInfo; planPrice: number } | null>(null);
   const [settingsData, setSettingsData] = useState({ phone: "", payment_instructions: "", default_fee_amount: "", default_due_day: "10", whatsapp_template: "" });
   const fetchSettings = useCallback(async () => {
     try {
@@ -31,17 +35,27 @@ export default function SettingsPage() {
       if (!session) return;
       setUserId(session.user.id);
       setEmail(session.user.email || "");
-      const { data: profile } = await supabase.from('profiles').select('*, tenants(*)').eq('id', session.user.id).single() as { data: { tenant_id: string; name: string | null; avatar_url?: string | null; tenants: { workspace_name: string } | null } | null };
+      const { data: profile } = await supabase.from('profiles').select('*, tenants(*, plan:plan_id(name, student_limit, monthly_price))').eq('id', session.user.id).single() as { data: { tenant_id: string; name: string | null; avatar_url?: string | null; tenants: ({ workspace_name: string; status: string; trial_end: string | null; subscription_end: string | null; extra_students: number | null; plan: { name: string; student_limit: number; monthly_price: number | null } | null }) | null } | null };
       if (profile) {
         setTenantId(profile.tenant_id);
         setProfileData({ name: profile.name || "", avatar_url: (profile as any).avatar_url || "" });
         if (profile.tenants) setTenantData({ workspace_name: profile.tenants.workspace_name || "" });
+        if (profile.tenants) {
+          const sub = getSubscriptionInfo(profile.tenants);
+          const { count: totalStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', profile.tenant_id);
+          setBilling({ sub, quota: getQuotaInfo(totalStudents ?? 0, sub.quotaLimit), planPrice: Number(profile.tenants.plan?.monthly_price) || 0 });
+        }
         const { data: ts } = await supabase.from('teacher_settings').select('*').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { phone: string | null; payment_instructions: string | null; default_fee_amount: number | null; default_due_day: number | null; whatsapp_template: string | null } | null };
         if (ts) setSettingsData({ phone: ts.phone ?? "", payment_instructions: ts.payment_instructions ?? "", default_fee_amount: ts.default_fee_amount != null ? String(ts.default_fee_amount) : "", default_due_day: ts.default_due_day != null ? String(ts.default_due_day) : "10", whatsapp_template: ts.whatsapp_template ?? "" });
       }
     } catch (e) { console.error(e); } finally { setLoading(false); }
   }, []);
   useEffect(() => { fetchSettings(); }, [fetchSettings]);
+  // Dukung deep-link dari pill header: /dashboard/settings?tab=billing
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab === "profile" || tab === "workspace" || tab === "payment" || tab === "billing") setActiveTab(tab);
+  }, []);
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -151,13 +165,79 @@ export default function SettingsPage() {
           )}
           {activeTab === 'billing' && (
             <div className="flex flex-col h-full">
-              <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50"><h3 className="text-lg font-bold text-slate-800">Langganan</h3><p className="text-sm text-slate-500">Paket aktif & upgrade.</p></div>
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-slate-50/30">
-                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center mb-6"><i className="ti ti-receipt text-brand-600 text-3xl" /></div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-warning-100 text-warning-700 text-xs font-bold mb-3">Trial Aktif</div>
-                <h3 className="text-2xl font-black text-slate-800 mb-2">Paket Trial</h3>
-                <p className="text-sm text-slate-500 max-w-md mb-6">Hubungi admin untuk upgrade ke Pro.</p>
-              </div>
+              <div className="p-6 sm:p-8 border-b border-slate-100 bg-slate-50/50"><h3 className="text-lg font-bold text-slate-800">Langganan</h3><p className="text-sm text-slate-500">Paket aktif, masa berlaku, dan pemakaian kuota siswa.</p></div>
+              {!billing ? (
+                <div className="flex-1 flex items-center justify-center p-10 text-sm text-slate-500">Memuat data langganan...</div>
+              ) : (
+                <div className="p-6 sm:p-8 flex flex-col gap-5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+                      billing.sub.isExpired ? 'bg-danger-100 text-danger-700' : billing.sub.isExpiringSoon ? 'bg-warning-100 text-warning-700' : 'bg-success-100 text-success-700'
+                    }`}>
+                      <i className={`ti ${billing.sub.isExpired ? 'ti-lock' : billing.sub.isExpiringSoon ? 'ti-clock-hour-4' : 'ti-circle-check'}`} />
+                      {billing.sub.isExpired ? 'Mode baca saja' : billing.sub.isExpiringSoon ? 'Segera berakhir' : 'Aktif'}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-500">
+                      {billing.sub.isTrial ? 'Paket Trial' : 'Paket berbayar'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Paket</div>
+                      <div className="text-xl font-black text-slate-800 mt-1">{billing.sub.planName}</div>
+                      <div className="text-xs text-slate-500 mt-1">
+                        {billing.sub.planLimit} siswa{billing.sub.extraStudents > 0 ? ` + ${billing.sub.extraStudents} tambahan` : ''}
+                      </div>
+                      {!billing.sub.isTrial && billing.planPrice > 0 && (
+                        <div className="text-xs font-semibold text-brand-700 mt-1">{formatRupiah(billing.planPrice)} / bulan</div>
+                      )}
+                    </div>
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                        {billing.sub.isTrial ? 'Trial berakhir' : 'Berlaku sampai'}
+                      </div>
+                      <div className="text-xl font-black text-slate-800 mt-1">
+                        {billing.sub.hasEnd ? formatSubscriptionDate(billing.sub.rawEnd) : 'Tanpa batas'}
+                      </div>
+                      <div className={`text-xs mt-1 font-semibold ${billing.sub.isExpired ? 'text-danger-600' : billing.sub.isExpiringSoon ? 'text-warning-600' : 'text-slate-500'}`}>
+                        {billing.sub.hasEnd ? formatDaysLeft(billing.sub.daysLeft) : 'Hubungi admin bila perlu batas waktu'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Kuota siswa</div>
+                      <div className="text-xs font-bold text-slate-700">{billing.quota.used} / {billing.quota.limit}</div>
+                    </div>
+                    <div className="mt-2 h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${billing.quota.isFull ? 'bg-danger-500' : billing.quota.isNearlyFull ? 'bg-warning-500' : 'bg-brand-500'}`}
+                        style={{ width: `${billing.quota.percent}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-slate-500 mt-2">
+                      Sisa {billing.quota.remaining} slot. Siswa yang sudah nonaktif <strong className="text-slate-700">tetap dihitung</strong> karena data mereka masih tersimpan.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-brand-100 bg-brand-50 p-4">
+                    <div>
+                      <div className="text-sm font-bold text-brand-900">
+                        {billing.sub.isExpired ? 'Aktifkan kembali akun Anda' : 'Perlu perpanjang atau tambah kuota?'}
+                      </div>
+                      <p className="text-xs text-brand-700/80 mt-0.5">
+                        Admin akan mengaktifkan paket dan menyesuaikan tanggal berakhir setelah pembayaran.
+                      </p>
+                    </div>
+                    <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-brand-600 hover:bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors">
+                      <i className="ti ti-brand-whatsapp text-lg" />
+                      Hubungi Admin
+                    </a>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
