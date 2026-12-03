@@ -1,12 +1,15 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useDebounce } from "@/lib/useDebounce";
 import { logger } from "@/lib/logger";
 import { useFeedback } from "@/components/UiFeedback";
 import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscription";
 import { WHATSAPP_URL } from "@/lib/constants";
-type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; status: string; created_at: string | null; };
+import { formatRupiah } from "@/lib/format";
+import { planFeeLabel, type PricingPlan } from "@/lib/pricing";
+type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; status: string; created_at: string | null; };
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
@@ -29,7 +32,9 @@ export default function StudentsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0 });
+  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY" });
+  const [plans, setPlans] = useState<PricingPlan[]>([]);
+  const [defaultFee, setDefaultFee] = useState(0);
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
@@ -50,6 +55,20 @@ export default function StudentsPage() {
       if (error) throw error;
       setStudents((data as Student[]) ?? []);
       setTotalCount(count ?? 0);
+
+      // Katalog tarif: kalau tabel belum ada (migrasi 010 belum jalan), form tetap
+      // memakai input nominal manual — jadi tidak error.
+      const { data: planRows, error: planError } = await supabase
+        .from('pricing_plans')
+        .select('*')
+        .eq('tenant_id', profile.tenant_id)
+        .eq('is_active', true)
+        .order('billing_type')
+        .order('amount', { ascending: true }) as { data: PricingPlan[] | null; error: { message: string } | null };
+      setPlans(planError ? [] : (planRows ?? []));
+
+      const { data: ts } = await supabase.from('teacher_settings').select('default_fee_amount').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { default_fee_amount: number | null } | null };
+      setDefaultFee(Number(ts?.default_fee_amount) || 0);
     } catch (e) { logger.error("fetch students", e); } finally { setLoading(false); }
   }, [debouncedSearch, statusFilter, page]);
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -73,11 +92,28 @@ export default function StudentsPage() {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: name === "fee_amount" ? Number(value) : value }));
   };
-  const resetForm = () => { setFormData({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0 }); setEditingId(null); };
+  const selectedPlan = plans.find(p => p.id === formData.pricing_plan_id) || null;
+  const handlePlanChange = (planId: string) => {
+    const plan = plans.find(p => p.id === planId) || null;
+    setFormData(prev => ({
+      ...prev,
+      pricing_plan_id: planId,
+      // Nominal & jenis disalin dari tarif; guru tetap bisa mengubah nominalnya (diskon/khusus).
+      fee_amount: plan ? Number(plan.amount) : prev.fee_amount,
+      fee_type: plan ? plan.billing_type : prev.fee_type,
+    }));
+  };
+  const resetForm = () => {
+    setFormData({
+      name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "",
+      fee_amount: defaultFee, pricing_plan_id: "", fee_type: "MONTHLY",
+    });
+    setEditingId(null);
+  };
   const openAdd = () => { resetForm(); setIsModalOpen(true); };
   const openEdit = (s: Student) => {
     setEditingId(s.id);
-    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount) });
+    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount), pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY" });
     setIsModalOpen(true);
   };
   const validate = () => {
@@ -99,8 +135,14 @@ export default function StudentsPage() {
     setIsSubmitting(true);
     try {
       if (editingId) {
-        const { error } = await supabase.from('students').update({ name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount) } as never).eq('id', editingId);
-        if (error) throw error;
+        const baseUpdate = { name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), fee_type: formData.fee_type };
+        const { error } = await supabase.from('students').update({ ...baseUpdate, pricing_plan_id: formData.pricing_plan_id || null } as never).eq('id', editingId);
+        if (error) {
+          // Kolom pricing_plan_id baru ada setelah migrasi 010 — jangan gagal total.
+          if (!error.message.includes("pricing_plan_id")) throw error;
+          const retry = await supabase.from('students').update(baseUpdate as never).eq('id', editingId);
+          if (retry.error) throw retry.error;
+        }
       } else {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
@@ -110,7 +152,10 @@ export default function StudentsPage() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${session.access_token}`,
           },
-          body: JSON.stringify({ ...formData, tenant_id: undefined }),
+          body: JSON.stringify({
+            ...formData,
+            tenant_id: undefined,
+          }),
         });
         const result = await res.json();
         if (!res.ok || !result.success) throw new Error(result.message || "Gagal menyimpan siswa.");
@@ -173,12 +218,12 @@ export default function StudentsPage() {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[900px]">
-            <thead><tr className="border-b border-slate-100 bg-white">{["Nama Siswa","Kelas / Mapel","Nama Wali","No. HP / WA","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase tracking-wider text-slate-400 ${i===5?'text-right':''}`}>{h}</th>)}</tr></thead>
+            <thead><tr className="border-b border-slate-100 bg-white">{["Nama Siswa","Kelas / Mapel","Nama Wali","No. HP / WA","Tarif","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase tracking-wider text-slate-400 ${i===6?'text-right':''}`}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100/80">
-              {loading ? Array.from({length:4}).map((_,i)=><tr key={i}>{Array.from({length:6}).map((_,j)=><td key={j} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td>)}</tr>)
+              {loading ? Array.from({length:4}).map((_,i)=><tr key={i}>{Array.from({length:7}).map((_,j)=><td key={j} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td>)}</tr>)
               : students.length===0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <div className="flex flex-col items-center justify-center py-20 text-center px-4">
                       <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-3 border border-slate-100">
                         <i className="ti ti-users-group text-3xl text-slate-300" />
@@ -216,6 +261,15 @@ export default function StudentsPage() {
                   <td className="px-6 py-4"><div className="flex flex-col"><span className="text-sm font-semibold text-slate-700">{s.subject}</span><span className="text-[12px] font-medium text-slate-500">{s.grade ?? "-"}</span></div></td>
                   <td className="px-6 py-4 text-sm font-medium text-slate-600">{s.parent_name}</td>
                   <td className="px-6 py-4 text-sm font-medium text-slate-600">{s.phone || s.parent_phone || '-'}</td>
+                  <td className="px-6 py-4">
+                    <div className="flex flex-col">
+                      <span className="text-sm font-semibold text-slate-800">{formatRupiah(Number(s.fee_amount))}</span>
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {s.fee_type === "PER_SESSION" ? "per sesi" : "per bulan"}
+                        {!s.pricing_plan_id && " · manual"}
+                      </span>
+                    </div>
+                  </td>
                   <td className="px-6 py-4"><button onClick={()=>toggleStatus(s)} title="Toggle status" className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${s.status==='ACTIVE'?'bg-success-50 text-success-700':'bg-slate-100 text-slate-600'}`}>{s.status==='ACTIVE'&&<span className="w-1.5 h-1.5 rounded-full bg-success-500 shrink-0" />}{s.status==='ACTIVE'?'Aktif':'Tidak Aktif'}</button></td>
                   <td className="px-6 py-4"><div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity"><button onClick={()=>openEdit(s)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-brand-600 hover:border-brand-300 shadow-sm"><i className="ti ti-pencil text-base" /></button><button onClick={()=>handleDelete(s.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50 shadow-sm"><i className="ti ti-trash text-base" /></button></div></td>
                 </tr>
@@ -241,7 +295,35 @@ export default function StudentsPage() {
                 <FormField label="Nama Lengkap Siswa" required><input type="text" name="name" value={formData.name} onChange={handleInputChange} required className={inputClass} placeholder="Kevin Wijaya" /></FormField>
                 <FormField label="Mata Pelajaran" required><input type="text" name="subject" value={formData.subject} onChange={handleInputChange} required className={inputClass} /></FormField>
                 <FormField label="Kelas / Jenjang"><input type="text" name="grade" value={formData.grade} onChange={handleInputChange} className={inputClass} placeholder="SMA Kelas 10" /></FormField>
-                <FormField label="Tarif Les per Sesi (Rp)"><input type="number" name="fee_amount" value={formData.fee_amount} onChange={handleInputChange} min={0} className={inputClass} /></FormField>
+                <div className="md:col-span-2">
+                  <FormField label={plans.length > 0 ? "Pilih Tarif (opsional)" : "Belum ada katalog tarif"}>
+                    {plans.length > 0 ? (
+                      <select value={formData.pricing_plan_id} onChange={(e) => handlePlanChange(e.target.value)} className={inputClass}>
+                        <option value="">— Tarif manual / belum ditentukan —</option>
+                        {plans.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} · {formatRupiah(Number(p.amount))} / {p.billing_type === "MONTHLY" ? "bulan" : "sesi"}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Link href="/dashboard/pricing" className="flex items-center gap-2 text-sm font-semibold text-brand-600 hover:text-brand-700">
+                        <i className="ti ti-tag text-base" /> Buat tarif dulu agar tidak mengetik nominal berulang
+                      </Link>
+                    )}
+                  </FormField>
+                  {selectedPlan && (
+                    <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+                      <i className={`ti ${selectedPlan.billing_type === "MONTHLY" ? "ti-calendar-month" : "ti-repeat"}`} />
+                      {selectedPlan.billing_type === "MONTHLY"
+                        ? `Ditagih bulanan (flat)${selectedPlan.sessions_included ? ` — setara ${selectedPlan.sessions_included} sesi` : ""}`
+                        : `Ditagih per pertemuan${selectedPlan.sessions_included ? ` — acuan ${selectedPlan.sessions_included} sesi/bulan` : ""}`}
+                    </p>
+                  )}
+                </div>
+                <FormField label={planFeeLabel(selectedPlan)}>
+                  <input type="number" name="fee_amount" value={formData.fee_amount} onChange={handleInputChange} min={0} className={inputClass} />
+                </FormField>
                 <div className="md:col-span-2 mt-2 pt-2 border-t border-slate-100"><h4 className="text-sm font-bold text-slate-800 mb-4">Informasi Kontak Orang Tua/Wali</h4></div>
                 <FormField label="Nama Orang Tua / Wali" required><input type="text" name="parent_name" value={formData.parent_name} onChange={handleInputChange} required className={inputClass} placeholder="Bp. Susanto" /></FormField>
                 <FormField label="Email Wali" required><input type="email" name="parent_email" value={formData.parent_email} onChange={handleInputChange} required className={inputClass} placeholder="susanto@example.com" /></FormField>

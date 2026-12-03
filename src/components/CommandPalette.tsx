@@ -8,6 +8,7 @@ const STATIC_ITEMS: CommandItem[] = [
   { label: "Kelas", href: "/dashboard/classes", icon: "ti-category" },
   { label: "Jadwal", href: "/dashboard/schedule", icon: "ti-calendar" },
   { label: "Absensi", href: "/dashboard/attendance", icon: "ti-clipboard-check" },
+  { label: "Tarif & Paket", href: "/dashboard/pricing", icon: "ti-tag", keywords: "tarif harga biaya fee" },
   { label: "Laporan", href: "/dashboard/reports", icon: "ti-file-analytics" },
   { label: "Tagihan", href: "/dashboard/fees", icon: "ti-file-invoice" },
   { label: "Pengaturan", href: "/dashboard/settings", icon: "ti-settings" },

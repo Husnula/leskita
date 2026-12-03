@@ -59,6 +59,24 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
+    const rawFeeType = String(body.fee_type ?? "MONTHLY");
+    const feeType = rawFeeType === "PER_SESSION" ? "PER_SESSION" : "MONTHLY";
+    const pricingPlanId = body.pricing_plan_id ? String(body.pricing_plan_id) : null;
+
+    // Tarif katalog harus milik tenant ini — jangan percaya id dari body.
+    let planId: string | null = pricingPlanId;
+    if (pricingPlanId) {
+      const { data: plan } = await supabaseAdmin
+        .from("pricing_plans")
+        .select("id")
+        .eq("id", pricingPlanId)
+        .eq("tenant_id", profile.tenant_id)
+        .maybeSingle() as { data: { id: string } | null };
+      // Kalau tidak ketemu (atau tabel belum ada karena migrasi 010 belum jalan),
+      // simpan sebagai tarif manual tanpa relasi.
+      if (!plan) planId = null;
+    }
+
     const student = {
       name: String(body.name ?? "").trim(),
       grade: body.grade ? String(body.grade).trim() : null,
@@ -68,6 +86,8 @@ export async function POST(request: Request) {
       phone: body.phone ? String(body.phone).trim() : null,
       parent_phone: body.phone ? String(body.phone).trim() : null,
       fee_amount: Number(body.fee_amount) || 0,
+      fee_type: feeType,
+      pricing_plan_id: planId,
       status: "ACTIVE",
     };
 
@@ -122,14 +142,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: created, error: insertError } = await supabaseAdmin
+    let insertResult = await supabaseAdmin
       .from("students")
       .insert({ ...student, tenant_id: profile.tenant_id })
       .select("id")
-      .single();
-    if (insertError) throw insertError;
+      .single() as { data: { id: string } | null; error: { message: string } | null };
 
-    return NextResponse.json({ success: true, id: created.id, message: "Data siswa disimpan." });
+    // Sebelum migrasi 010 dijalankan, kolom pricing_plan_id belum ada. Jangan sampai
+    // penambahan siswa gagal total — simpan sebagai tarif manual.
+    if (insertResult.error?.message.includes("pricing_plan_id")) {
+      insertResult = await supabaseAdmin
+        .from("students")
+        .insert({ ...student, pricing_plan_id: undefined, tenant_id: profile.tenant_id })
+        .select("id")
+        .single() as { data: { id: string } | null; error: { message: string } | null };
+    }
+    if (insertResult.error) throw insertResult.error;
+    if (!insertResult.data) throw new Error("Data siswa tidak tersimpan.");
+
+    return NextResponse.json({ success: true, id: insertResult.data.id, message: "Data siswa disimpan." });
   } catch (error: unknown) {
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Terjadi kesalahan saat menyimpan siswa." },

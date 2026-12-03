@@ -115,6 +115,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { icon: "ti-category", label: "Kelas", href: "/dashboard/classes" },
     { icon: "ti-calendar", label: "Jadwal", href: "/dashboard/schedule" },
     { icon: "ti-clipboard-check", label: "Absensi", href: "/dashboard/attendance" },
+    { icon: "ti-tag", label: "Tarif", href: "/dashboard/pricing" },
     { icon: "ti-file-analytics", label: "Laporan", href: "/dashboard/reports" },
     { icon: "ti-file-invoice", label: "Tagihan", href: "/dashboard/fees" },
     { icon: "ti-settings", label: "Akun", href: "/dashboard/settings" },

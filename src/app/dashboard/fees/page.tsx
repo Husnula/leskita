@@ -104,16 +104,26 @@ export default function FeesPage() {
     setIsSubmitting(true);
     try {
       const currentPeriod = dayjs().format("YYYY-MM");
-      const { data: activeStudents } = await supabase.from('students').select('*').eq('tenant_id', tenantId).eq('status', 'ACTIVE') as { data: { id: string; fee_amount: number }[] | null };
+      const { data: activeStudents } = await supabase.from('students').select('*').eq('tenant_id', tenantId).eq('status', 'ACTIVE') as { data: { id: string; fee_amount: number; fee_type?: string | null }[] | null };
       if (!activeStudents?.length) return toast("Tidak ada siswa aktif.", "info");
+      // Siswa bertarif per sesi ditagih dari kehadiran, bukan tagihan bulanan flat.
+      const monthlyStudents = activeStudents.filter(s => s.fee_type !== 'PER_SESSION');
+      const perSessionCount = activeStudents.length - monthlyStudents.length;
       const { data: existingFees } = await supabase.from('fees').select('student_id').eq('tenant_id', tenantId).eq('period', currentPeriod) as { data: { student_id: string }[] | null };
       const existingIds = new Set((existingFees ?? []).map(f => f.student_id));
-      const toBill = activeStudents.filter(s => !existingIds.has(s.id));
-      if (toBill.length === 0) return toast("Semua sudah punya tagihan periode ini.", "info");
+      const toBill = monthlyStudents.filter(s => !existingIds.has(s.id));
+      if (toBill.length === 0) {
+        return toast(
+          perSessionCount > 0
+            ? `Tidak ada tagihan baru. ${perSessionCount} siswa bertarif per sesi dilewati (ditagih dari kehadiran).`
+            : "Semua sudah punya tagihan periode ini.",
+          "info"
+        );
+      }
       const payload = toBill.map(s => ({ tenant_id: tenantId, student_id: s.id, period: currentPeriod, description: "Tagihan Les Bulanan (Otomatis)", amount: s.fee_amount || 0, due_date: dayjs().add(10, 'day').format("YYYY-MM-DD"), status: 'UNPAID', invoice_no: generateInvoiceNo() }));
       const { error } = await supabase.from('fees').insert(payload as never);
       if (error) throw error;
-      toast(`Berhasil membuat ${payload.length} tagihan!`, "success"); fetchData();
+      toast(`Berhasil membuat ${payload.length} tagihan!${perSessionCount > 0 ? ` ${perSessionCount} siswa per sesi dilewati.` : ""}`, "success"); fetchData();
     } catch (err: unknown) { logger.error("auto fees", err); toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const isOverdue = (f: FeeRow) => f.status !== 'PAID' && dayjs(f.due_date).isBefore(dayjs(), 'day');
