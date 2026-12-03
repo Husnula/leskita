@@ -175,7 +175,7 @@ export default function SettingsPage() {
                       billing.sub.isExpired ? 'bg-danger-100 text-danger-700' : billing.sub.isExpiringSoon ? 'bg-warning-100 text-warning-700' : 'bg-success-100 text-success-700'
                     }`}>
                       <i className={`ti ${billing.sub.isExpired ? 'ti-lock' : billing.sub.isExpiringSoon ? 'ti-clock-hour-4' : 'ti-circle-check'}`} />
-                      {billing.sub.isExpired ? 'Mode baca saja' : billing.sub.isExpiringSoon ? 'Segera berakhir' : 'Aktif'}
+                      {billing.sub.isExpired ? 'Mode baca saja' : billing.sub.inGrace ? 'Masa tenggang' : billing.sub.isExpiringSoon ? 'Segera berakhir' : 'Aktif'}
                     </span>
                     <span className="text-xs font-semibold text-slate-500">
                       {billing.sub.isTrial ? 'Paket Trial' : 'Paket berbayar'}
@@ -201,7 +201,11 @@ export default function SettingsPage() {
                         {billing.sub.hasEnd ? formatSubscriptionDate(billing.sub.rawEnd) : 'Tanpa batas'}
                       </div>
                       <div className={`text-xs mt-1 font-semibold ${billing.sub.isExpired ? 'text-danger-600' : billing.sub.isExpiringSoon ? 'text-warning-600' : 'text-slate-500'}`}>
-                        {billing.sub.hasEnd ? formatDaysLeft(billing.sub.daysLeft) : 'Hubungi admin bila perlu batas waktu'}
+                        {!billing.sub.hasEnd
+                          ? 'Hubungi admin bila perlu batas waktu'
+                          : billing.sub.inGrace
+                            ? `masa tenggang ${billing.sub.graceDaysLeft} hari lagi`
+                            : formatDaysLeft(billing.sub.daysLeft)}
                       </div>
                     </div>
                   </div>

@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { useFeedback } from "@/components/UiFeedback";
 import { buildWaLink } from "@/lib/whatsapp";
-import { getSubscriptionInfo, getQuotaInfo } from "@/lib/subscription";
+import { getSubscriptionInfo, getQuotaInfo, GRACE_DAYS } from "@/lib/subscription";
 
 const inputClass =
   "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
@@ -386,11 +386,13 @@ export default function AdminTeachers() {
 
             const badgeLabel = isExpired
               ? "Expired"
-              : isExpiringSoon
-                ? `Habis ${daysLeft}h lagi`
-                : tenant.status === "ACTIVE"
-                  ? "Aktif"
-                  : "Trial";
+              : daysLeft !== null && daysLeft < 0
+                ? `Tenggang ${GRACE_DAYS + daysLeft}h`
+                : isExpiringSoon
+                  ? `Habis ${daysLeft}h lagi`
+                  : tenant.status === "ACTIVE"
+                    ? "Aktif"
+                    : "Trial";
 
             return (
               <div

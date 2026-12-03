@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { GRACE_DAYS } from "@/lib/subscription";
 
 export const runtime = "edge";
 export async function GET(request: Request) {
@@ -18,11 +19,13 @@ export async function GET(request: Request) {
   }
   const supabase = createClient(supabaseUrl, serviceKey);
   const nowIso = new Date().toISOString();
+  // Masa tenggang: akun baru di-suspend GRACE_DAYS setelah tanggal berakhir.
+  const cutoffIso = new Date(Date.now() - GRACE_DAYS * 86400000).toISOString();
   const { data: trialData, error: trialErr } = await supabase
     .from("tenants")
     .update({ status: "SUSPENDED" } as never)
     .eq("status", "TRIAL")
-    .lt("trial_end", nowIso)
+    .lt("trial_end", cutoffIso)
     .select("id");
   if (trialErr) return NextResponse.json({ error: trialErr.message }, { status: 500 });
 
@@ -30,7 +33,7 @@ export async function GET(request: Request) {
     .from("tenants")
     .update({ status: "SUSPENDED" } as never)
     .eq("status", "ACTIVE")
-    .lt("subscription_end", nowIso)
+    .lt("subscription_end", cutoffIso)
     .select("id");
   if (subErr) return NextResponse.json({ error: subErr.message }, { status: 500 });
 
@@ -40,6 +43,7 @@ export async function GET(request: Request) {
     suspended: suspendedTrials + suspendedSubs,
     suspendedTrials,
     suspendedSubscriptions: suspendedSubs,
+    graceDays: GRACE_DAYS,
     at: nowIso,
   });
 }

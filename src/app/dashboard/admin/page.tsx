@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import { formatRupiah } from "@/lib/format";
+import { GRACE_DAYS } from "@/lib/subscription";
 
 type StatCardProps = { label: string; value: string | number; trend?: string; trendPositive?: boolean; icon: string; iconBg: string; iconColor: string };
 function StatCard({ label, value, trend, trendPositive, icon, iconBg, iconColor }: StatCardProps) {
@@ -49,10 +50,23 @@ function BarRow({ label, value, total, colorClass }: { label: string; value: num
 }
 
 type RecentTenant = { id: string; workspace_name: string; status: string; created_at: string; plan: { name: string } | null; profiles: { name: string | null; email: string | null }[] | null };
+type UsageRow = {
+  tenant_id: string;
+  workspace_name: string;
+  status: string;
+  plan_name: string | null;
+  quota_limit: number;
+  students_used: number;
+  quota_remaining: number;
+  end_date: string | null;
+  days_left: number | null;
+};
 export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({ totalTenants: 0, activeTenants: 0, totalStudents: 0, mrr: 0, freeCount: 0, proCount: 0, enterpriseCount: 0 });
   const [recent, setRecent] = useState<RecentTenant[]>([]);
+  const [usage, setUsage] = useState<UsageRow[]>([]);
+  const [usageReady, setUsageReady] = useState(true);
 
   useEffect(() => {
     (async () => {
@@ -73,11 +87,24 @@ export default function AdminDashboard() {
         const { data: recentData } = await supabase.from('tenants').select('id, workspace_name, status, created_at, plan:plan_id(name), profiles(name, email)').order('created_at', { ascending: false }).limit(5) as { data: RecentTenant[] | null };
         setStats({ totalTenants: totalTenants ?? 0, activeTenants: activeTenants ?? 0, totalStudents: totalStudents ?? 0, mrr, freeCount, proCount, enterpriseCount });
         setRecent(recentData ?? []);
+
+        const { data: usageRows, error: usageError } = await supabase
+          .from('v_tenant_usage')
+          .select('*') as { data: UsageRow[] | null; error: { message: string } | null };
+        if (usageError) setUsageReady(false);
+        else setUsage(usageRows ?? []);
       } catch (e) { console.error(e); } finally { setLoading(false); }
     })();
   }, []);
 
   if (loading) return <div className="flex h-64 items-center justify-center"><div className="flex flex-col items-center gap-4"><i className="ti ti-loader-2 animate-spin text-3xl text-brand-500" /><p className="text-sm font-medium text-slate-500">Memuat data dashboard...</p></div></div>;
+
+  const totalUsed = usage.reduce((s, r) => s + r.students_used, 0);
+  const totalCap = usage.reduce((s, r) => s + r.quota_limit, 0);
+  const needsAttention = usage
+    .filter((r) => r.status === "SUSPENDED" || (r.days_left !== null && r.days_left <= 14) || (r.quota_limit > 0 && r.students_used >= r.quota_limit))
+    .sort((a, b) => (a.days_left ?? 9999) - (b.days_left ?? 9999))
+    .slice(0, 5);
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-fade-in-up">
@@ -93,6 +120,57 @@ export default function AdminDashboard() {
         <StatCard label="Siswa Terdaftar" value={stats.totalStudents} icon="ti-users-group" iconBg="bg-brand-500" iconColor="text-brand-600" />
         <StatCard label="Estimasi MRR" value={stats.mrr > 0 ? formatRupiah(stats.mrr) : "Rp 0"} icon="ti-chart-bar" iconBg="bg-warning-500" iconColor="text-warning-600" />
       </div></div>
+
+      <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+        <div className="px-6 py-5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-800">Langganan & Kuota</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Pemakaian seluruh workspace. Siswa nonaktif tetap dihitung.</p>
+          </div>
+          {usageReady && (
+            <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+              <span className="px-2.5 py-1 rounded-full bg-brand-50 text-brand-700">{totalUsed}/{totalCap} slot siswa</span>
+              <span className={`px-2.5 py-1 rounded-full ${needsAttention.length > 0 ? "bg-warning-50 text-warning-700" : "bg-success-50 text-success-700"}`}>
+                {needsAttention.length} perlu perhatian
+              </span>
+            </div>
+          )}
+        </div>
+        <div className="divide-y divide-slate-100">
+          {!usageReady ? (
+            <p className="px-6 py-6 text-sm text-slate-500">
+              Jalankan migrasi <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">009_fase3_grace_view.sql</code> di Supabase untuk mengaktifkan panel ini.
+            </p>
+          ) : needsAttention.length === 0 ? (
+            <p className="px-6 py-6 text-sm text-slate-500">Semua workspace aman — masa aktif masih jauh dan kuota longgar.</p>
+          ) : (
+            needsAttention.map((row) => {
+              const quotaFull = row.quota_limit > 0 && row.students_used >= row.quota_limit;
+              const endLabel = row.days_left === null
+                ? "tanpa batas tanggal"
+                : row.days_left < -GRACE_DAYS
+                  ? "sudah berakhir (baca saja)"
+                  : row.days_left < 0
+                    ? `tenggang ${GRACE_DAYS + row.days_left} hari`
+                    : `sisa ${row.days_left} hari`;
+              return (
+                <Link key={row.tenant_id} href="/dashboard/admin/teachers" className="flex items-center justify-between gap-3 px-6 py-3 hover:bg-slate-50/60 transition-colors">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-800 truncate">{row.workspace_name}</div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {row.plan_name ?? "Tanpa paket"} · {endLabel}
+                      {row.end_date && ` · s.d. ${new Date(row.end_date).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`}
+                    </div>
+                  </div>
+                  <span className={`shrink-0 text-[11px] font-bold px-2.5 py-1 rounded-full ${quotaFull ? "bg-danger-50 text-danger-700" : row.students_used / Math.max(row.quota_limit, 1) >= 0.8 ? "bg-warning-50 text-warning-700" : "bg-slate-100 text-slate-600"}`}>
+                    {row.students_used}/{row.quota_limit} siswa
+                  </span>
+                </Link>
+              );
+            })
+          )}
+        </div>
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
         <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
           <div className="px-6 py-5 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center"><h2 className="text-lg font-bold text-slate-800">Pendaftar Terbaru</h2><Link href="/dashboard/admin/teachers" className="text-sm font-bold text-brand-600 hover:text-brand-700">Lihat Semua</Link></div>

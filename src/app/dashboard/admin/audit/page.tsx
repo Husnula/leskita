@@ -26,7 +26,7 @@ export default function AuditPage() {
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Audit Log</h1><p className="text-sm text-slate-500 mt-1">Jejak INSERT/UPDATE/DELETE students/fees/sessions.</p></div>
+        <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Audit Log</h1><p className="text-sm text-slate-500 mt-1">Jejak perubahan students/fees/sessions dan paket langganan (tenants).</p></div>
         <div className="relative w-full md:w-64"><i className="ti ti-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" /><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Cari tabel/aksi..." className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none focus:bg-white focus:border-brand-500" /></div>
       </div>
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">

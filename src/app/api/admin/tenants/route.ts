@@ -147,6 +147,24 @@ export async function POST(request: Request) {
       throw profileError;
     }
 
+    const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({
+      tenant_id: tenantData.id,
+      actor_id: auth.user.id,
+      action: "INSERT",
+      table_name: "tenants",
+      record_id: tenantData.id,
+      old_data: null,
+      new_data: {
+        workspace_name: workspaceName.trim(),
+        status: effectiveStatus,
+        plan_id: planId || null,
+        trial_end: trialEnd,
+        subscription_end: resolvedSubEnd,
+        extra_students: Number(extraStudents) || 0,
+      },
+    });
+    if (auditError) console.error("audit log tenants:", auditError.message);
+
     return NextResponse.json({ success: true, message: "Guru berhasil ditambahkan!" });
   } catch (error: unknown) {
     return NextResponse.json(
@@ -199,16 +217,24 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, message: "Tanggal berakhir tidak valid." }, { status: 400 });
     }
 
+    const { data: before } = await supabaseAdmin
+      .from("tenants")
+      .select("plan_id, status, trial_end, subscription_end, extra_students, teacher_phone, admin_note")
+      .eq("id", tenantId)
+      .maybeSingle();
+
+    const patch = {
+      plan_id: planId || null,
+      status,
+      teacher_phone: teacherPhone?.trim() || null,
+      extra_students: Number(extraStudents) || 0,
+      admin_note: adminNote?.trim() || null,
+      ...(status === "TRIAL" ? { trial_end: endIso } : { subscription_end: endIso }),
+    };
+
     const { data, error } = await supabaseAdmin
       .from("tenants")
-      .update({
-        plan_id: planId || null,
-        status,
-        teacher_phone: teacherPhone?.trim() || null,
-        extra_students: Number(extraStudents) || 0,
-        admin_note: adminNote?.trim() || null,
-        ...(status === "TRIAL" ? { trial_end: endIso } : { subscription_end: endIso }),
-      })
+      .update(patch)
       .eq("id", tenantId)
       .select("id")
       .maybeSingle();
@@ -217,6 +243,18 @@ export async function PATCH(request: Request) {
     if (!data) {
       return NextResponse.json({ success: false, message: "Tenant tidak ditemukan." }, { status: 404 });
     }
+
+    // Jejak audit perubahan langganan/kuota (actor = admin yang login).
+    const { error: auditError } = await supabaseAdmin.from("audit_logs").insert({
+      tenant_id: tenantId,
+      actor_id: auth.user.id,
+      action: "UPDATE",
+      table_name: "tenants",
+      record_id: tenantId,
+      old_data: before ?? null,
+      new_data: patch,
+    });
+    if (auditError) console.error("audit log tenants:", auditError.message);
 
     return NextResponse.json({ success: true, message: "Langganan dan akun guru diperbarui." });
   } catch (error: unknown) {

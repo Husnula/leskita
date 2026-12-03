@@ -2,6 +2,8 @@
 // Admin, panel guru, layout, dan settings memakai fungsi ini supaya angkanya tidak beda antar halaman.
 
 export const EXPIRY_WARNING_DAYS = 7;
+/** Masa tenggang setelah tanggal berakhir: akses tulis masih penuh selama 3 hari. */
+export const GRACE_DAYS = 3;
 
 export type PlanInfo = {
   name: string;
@@ -22,6 +24,13 @@ export type SubscriptionInfo = {
   isTrial: boolean;
   rawEnd: string | null;
   daysLeft: number | null;
+  /** Sudah lewat tanggal berakhir (termasuk saat masih masa tenggang). */
+  isPastEnd: boolean;
+  /** Dalam masa tenggang: lewat tanggal tapi masih punya akses penuh. */
+  inGrace: boolean;
+  /** Sisa hari masa tenggang (0 kalau tidak sedang tenggang). */
+  graceDaysLeft: number;
+  /** Benar-benar terkunci / mode baca saja. */
   isExpired: boolean;
   isExpiringSoon: boolean;
   planName: string;
@@ -37,7 +46,10 @@ export function getSubscriptionInfo(t: SubscriptionSource): SubscriptionInfo {
   const isTrial = t.status === "TRIAL";
   const rawEnd = isTrial ? t.trial_end : t.subscription_end || t.trial_end;
   const daysLeft = rawEnd ? Math.ceil((new Date(rawEnd).getTime() - Date.now()) / 86400000) : null;
-  const isExpired = t.status === "SUSPENDED" || (daysLeft !== null && daysLeft < 0);
+  const isSuspended = t.status === "SUSPENDED";
+  const isPastEnd = daysLeft !== null && daysLeft < 0;
+  const inGrace = !isSuspended && isPastEnd && (daysLeft as number) >= -GRACE_DAYS;
+  const isExpired = isSuspended || (isPastEnd && (daysLeft as number) < -GRACE_DAYS);
   const isExpiringSoon = !isExpired && daysLeft !== null && daysLeft <= EXPIRY_WARNING_DAYS;
   const planLimit = Number(t.plan?.student_limit) || 5;
   const extraStudents = Number(t.extra_students) || 0;
@@ -46,6 +58,9 @@ export function getSubscriptionInfo(t: SubscriptionSource): SubscriptionInfo {
     isTrial,
     rawEnd,
     daysLeft,
+    isPastEnd,
+    inGrace,
+    graceDaysLeft: inGrace ? GRACE_DAYS + (daysLeft as number) : 0,
     isExpired,
     isExpiringSoon,
     planName: t.plan?.name || (isTrial ? "Coba Gratis" : "Tanpa Paket"),

@@ -110,10 +110,14 @@ export default function DashboardPage() {
             <i className={`ti ${(sub.daysLeft ?? 0) <= 3 ? 'ti-alert-triangle' : 'ti-clock-hour-4'} text-xl`} />
             <div>
               <div className="text-sm font-bold">
-                {sub.isTrial ? 'Trial' : 'Langganan'} {sub.planName} berakhir {formatSubscriptionDate(sub.rawEnd)}
+                {sub.inGrace
+                  ? `Masa tenggang: ${sub.planName} berakhir ${formatSubscriptionDate(sub.rawEnd)}`
+                  : `${sub.isTrial ? 'Trial' : 'Langganan'} ${sub.planName} berakhir ${formatSubscriptionDate(sub.rawEnd)}`}
               </div>
               <div className="text-xs opacity-80">
-                {formatDaysLeft(sub.daysLeft)}. {sub.isTrial ? 'Hubungi admin untuk aktivasi.' : 'Perpanjang agar akun tidak masuk mode baca saja.'}
+                {sub.inGrace
+                  ? `Sisa ${sub.graceDaysLeft} hari sebelum akun masuk mode baca saja.`
+                  : `${formatDaysLeft(sub.daysLeft)}. ${sub.isTrial ? 'Hubungi admin untuk aktivasi.' : 'Perpanjang agar akun tidak masuk mode baca saja.'}`}
               </div>
             </div>
           </div>
@@ -144,7 +148,7 @@ export default function DashboardPage() {
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 border border-white/20 text-brand-50 text-xs font-semibold backdrop-blur-sm">
                 <i className="ti ti-calendar-event text-brand-200" />
                 {sub.hasEnd
-                  ? `${sub.isExpired ? 'berakhir' : 'aktif s.d.'} ${formatSubscriptionDate(sub.rawEnd)}`
+                  ? `${sub.isExpired ? 'berakhir' : sub.inGrace ? 'tenggang s.d.' : 'aktif s.d.'} ${formatSubscriptionDate(sub.rawEnd)}`
                   : 'tanpa batas tanggal'}
                 {sub.daysLeft !== null && sub.daysLeft >= 0 && !sub.isExpired ? ` · ${formatDaysLeft(sub.daysLeft)}` : ''}
               </span>
