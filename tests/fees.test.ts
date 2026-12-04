@@ -265,3 +265,78 @@ describe("buildMonthlyDrafts dengan pendaftaran mapel", () => {
     expect(skipped.perSession).toHaveLength(1);
   });
 });
+
+describe("tagihan kelas grup", () => {
+  const groupFee = [{ class_id: "c1", class_name: "Kelas Fokus TKA", subject: "Fokus TKA", fee_type: "MONTHLY", fee_amount: 400000 }];
+
+  it("menambahkan tarif kelas bulanan ke tagihan privat bulanan", () => {
+    const enrollments = new Map([
+      ["s1", [{ subject: "Biologi", fee_type: "MONTHLY", fee_amount: 300000 }]],
+    ]);
+    const { drafts } = buildMonthlyDrafts(
+      [student({})], [], usage({}), new Set(), { period: "" },
+      enrollments,
+      new Map([["s1", groupFee]])
+    );
+    expect(drafts[0].amount).toBe(700000);
+    expect(drafts[0].description).toContain("Biologi");
+    expect(drafts[0].description).toContain("Kelas Fokus TKA");
+  });
+
+  it("siswa yang hanya ikut kelas grup tetap ditagih", () => {
+    const { drafts } = buildMonthlyDrafts(
+      [student({ fee_amount: 0 })], [], usage({}), new Set(), { period: "" },
+      new Map(),
+      new Map([["s1", groupFee]])
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].amount).toBe(400000);
+  });
+
+  it("kelas grup per sesi tidak masuk tagihan bulanan", () => {
+    const { drafts, skipped } = buildMonthlyDrafts(
+      [student({})], [], usage({}), new Set(), { period: "" },
+      new Map(),
+      new Map([["s1", [{ ...groupFee[0], fee_type: "PER_SESSION", fee_amount: 50000 }]]])
+    );
+    expect(drafts).toHaveLength(0);
+    expect(skipped.perSession).toHaveLength(1);
+  });
+});
+
+describe("tarif per sesi dari absensi", () => {
+  it("memakai nominal yang tertulis di baris absensi (tarif kelas grup)", () => {
+    const { drafts } = buildPerSessionDraftsBySubject(
+      [student({ id: "s1", name: "Tono" })],
+      new Map(),
+      [
+        { id: "a1", student_id: "s1", subject: "Fokus TKA", charge_amount: 50000 },
+        { id: "a2", student_id: "s1", subject: "Fokus TKA", charge_amount: 50000 },
+      ]
+    );
+    expect(drafts[0].quantity).toBe(2);
+    expect(drafts[0].gross).toBe(100000);
+    expect(drafts[0].attendance_ids).toEqual(["a1", "a2"]);
+  });
+
+  it("jatuh ke tarif mapel bila baris absensi lama belum punya nominal", () => {
+    const enrollments = new Map([
+      ["s1", [{ subject: "Fisika", fee_type: "PER_SESSION", fee_amount: 90000 }]],
+    ]);
+    const { drafts } = buildPerSessionDraftsBySubject(
+      [student({ id: "s1", name: "Tono", fee_type: "MONTHLY", fee_amount: 0 })],
+      enrollments,
+      [{ id: "a1", student_id: "s1", subject: "Fisika", charge_amount: 0 }]
+    );
+    expect(drafts[0].gross).toBe(90000);
+  });
+
+  it("baris absensi bertarif 0 tidak ditagih", () => {
+    const { drafts } = buildPerSessionDraftsBySubject(
+      [student({ id: "s1" })],
+      new Map(),
+      [{ id: "a1", student_id: "s1", subject: "Fokus TKA", charge_amount: 0 }]
+    );
+    expect(drafts).toHaveLength(0);
+  });
+});

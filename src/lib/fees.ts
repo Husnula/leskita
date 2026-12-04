@@ -29,6 +29,15 @@ export type PlanRow = {
 
 export type DraftNote = { student: string; reason: string };
 
+/** Tarif peserta kelas grup (class_members) yang ikut ditagih. */
+export type ClassFeeRow = {
+  class_id: string;
+  class_name?: string | null;
+  subject?: string | null;
+  fee_type?: string | null;
+  fee_amount?: number | null;
+};
+
 export type MonthlyDraft = {
   student_id: string;
   student_name: string;
@@ -92,7 +101,8 @@ export function buildMonthlyDrafts(
   planUsage: Map<string, number>,
   existingIds: Set<string>,
   options: { period: string; prorate?: boolean } = { period: "" },
-  enrollments?: Map<string, SubjectFeeRow[]>
+  enrollments?: Map<string, SubjectFeeRow[]>,
+  classFees?: Map<string, ClassFeeRow[]>
 ) {
   const planById = new Map(plans.map((p) => [p.id, p]));
   const drafts: MonthlyDraft[] = [];
@@ -103,14 +113,16 @@ export function buildMonthlyDrafts(
   };
 
   for (const s of students) {
-    const enrollmentRows = enrollments?.get(s.id) ?? [];
-    const hasEnrollments = enrollmentRows.length > 0;
-    const monthlyRows = enrollmentRows.filter((row) => row.fee_type !== "PER_SESSION");
+    const privateRows = enrollments?.get(s.id) ?? [];
+    const groupRows = classFees?.get(s.id) ?? [];
+    const hasRegistration = privateRows.length > 0 || groupRows.length > 0;
+    const privateMonthly = privateRows.filter((row) => row.fee_type !== "PER_SESSION");
+    const groupMonthly = groupRows.filter((row) => row.fee_type !== "PER_SESSION");
     const plan = s.pricing_plan_id ? planById.get(s.pricing_plan_id) ?? null : null;
     const billingType = plan?.billing_type ?? s.fee_type ?? "MONTHLY";
 
-    // Mapel per sesi tidak ditagih di jalur bulanan (ditagih dari absensi).
-    if (hasEnrollments ? monthlyRows.length === 0 : billingType === "PER_SESSION") {
+    // Mapel/kelas per sesi tidak ditagih di jalur bulanan (ditagih dari absensi).
+    if (hasRegistration ? privateMonthly.length === 0 && groupMonthly.length === 0 : billingType === "PER_SESSION") {
       skipped.perSession.push({ student: s.name, reason: "tarif per sesi" });
       continue;
     }
@@ -118,9 +130,11 @@ export function buildMonthlyDrafts(
     let amount = 0;
     const parts: string[] = ["Les Bulanan"];
 
-    if (hasEnrollments) {
-      // Satu siswa bisa punya beberapa mapel bulanan — jumlahkan semuanya.
-      for (const row of monthlyRows) {
+    if (hasRegistration) {
+      const names: string[] = [];
+
+      // Mapel privat bulanan: satu siswa boleh lebih dari satu mapel.
+      for (const row of privateMonthly) {
         const rowPlan = row.pricing_plan_id ? planById.get(row.pricing_plan_id) ?? null : null;
         let rowAmount = Number(row.fee_amount) || 0;
         if (rowPlan) {
@@ -129,8 +143,17 @@ export function buildMonthlyDrafts(
             : Number(rowPlan.amount) || rowAmount;
         }
         amount += rowAmount;
+        const subject = (row.subject ?? "").trim();
+        if (subject) names.push(subject);
       }
-      const names = monthlyRows.map((row) => (row.subject ?? "").trim()).filter(Boolean);
+
+      // Kelas grup bulanan: tarif per peserta dari class_members.
+      for (const row of groupMonthly) {
+        amount += Math.max(Number(row.fee_amount) || 0, 0);
+        const label = (row.class_name ?? row.subject ?? "").trim();
+        if (label) names.push(label);
+      }
+
       if (names.length) parts.push(`— ${names.join(", ")}`);
     } else {
       // Data lama tanpa pendaftaran mapel: pakai snapshot siswa + tarif katalog.
@@ -235,12 +258,16 @@ export function buildPerSessionDrafts(
   return { drafts, skipped };
 }
 
-export type AttendanceChargeRow = { id: string; student_id: string; subject: string | null };
+export type AttendanceChargeRow = { id: string; student_id: string; subject: string | null; charge_amount?: number | null };
 
 /**
  * Tagihan per sesi dari absensi, dihitung PER MAPEL (Fase F).
  * Mapel bulanan tidak ikut ditagih di sini, jadi satu siswa boleh punya
  * campuran mapel bulanan + per sesi tanpa dobel tagih.
+ *
+ * Nominal yang sudah tertulis di baris absensi (charge_amount) dipakai lebih
+ * dulu — begitulah tarif kelas grup (class_members) ikut terpakai, dan tarif
+ * yang berlaku saat pertemuan tidak berubah walau tarif diedit belakangan.
  */
 export function buildPerSessionDraftsBySubject(
   students: StudentRow[],
@@ -256,7 +283,10 @@ export function buildPerSessionDraftsBySubject(
   for (const row of rows) {
     const student = studentById.get(row.student_id);
     if (!student) continue;
-    const unit = subjectUnitPrice(enrollments.get(student.id), row.subject, student);
+    const stored = Math.max(Math.round(Number(row.charge_amount) || 0), 0);
+    const unit = stored > 0
+      ? { isPerSession: true, unitAmount: stored }
+      : subjectUnitPrice(enrollments.get(student.id), row.subject, student);
     if (!unit.isPerSession) continue;
 
     const entry = acc.get(student.id) ?? { quantity: 0, gross: 0, ids: [], subjects: new Map<string, number>() };

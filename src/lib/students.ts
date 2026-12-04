@@ -164,6 +164,22 @@ export function subjectUnitPrice(
   return { isPerSession: unitAmount > 0, unitAmount };
 }
 
+export type ClassFeeRow = {
+  fee_type?: string | null;
+  fee_amount?: number | null;
+};
+
+/**
+ * Tarif satu pertemuan untuk peserta kelas (Fase F).
+ * Sumbernya class_members.fee_amount, bukan snapshot siswa — Tono bisa ikut
+ * kelas TKA Rp 400.000/bulan tanpa punya mapel privat itu.
+ */
+export function classUnitPrice(member: ClassFeeRow | undefined | null) {
+  if (!member || member.fee_type !== "PER_SESSION") return { isPerSession: false, unitAmount: 0 };
+  const unitAmount = Math.max(Math.round(Number(member.fee_amount) || 0), 0);
+  return { isPerSession: unitAmount > 0, unitAmount };
+}
+
 /** Label ringkas tarif untuk tabel siswa. */
 export function summarizeFeeLabel(subjects: StudentSubjectInput[] | undefined | null) {
   const rows = (subjects ?? []).filter((row) => normalizedSubject(String(row.subject ?? "")).length > 0);

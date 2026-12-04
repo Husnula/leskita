@@ -49,9 +49,9 @@ export type Database = {
         Relationships: [];
       };
       sessions: {
-        Row: { id: string; tenant_id: string; class_id: string | null; student_id: string | null; schedule_rule_id: string | null; start_at: string; duration_minutes: number; subject: string; location: string | null; status: string; created_at: string | null; updated_at: string | null };
-        Insert: { id?: string; tenant_id: string; class_id?: string | null; student_id?: string | null; schedule_rule_id?: string | null; start_at: string; duration_minutes?: number; subject: string; location?: string | null; status?: string; created_at?: string | null; updated_at?: string | null };
-        Update: { id?: string; tenant_id?: string; class_id?: string | null; student_id?: string | null; schedule_rule_id?: string | null; start_at?: string; duration_minutes?: number; subject?: string; location?: string | null; status?: string; created_at?: string | null; updated_at?: string | null };
+        Row: { id: string; tenant_id: string; class_id: string | null; student_id: string | null; schedule_rule_id: string | null; start_at: string; duration_minutes: number; subject: string; material: string | null; location: string | null; status: string; created_at: string | null; updated_at: string | null };
+        Insert: { id?: string; tenant_id: string; class_id?: string | null; student_id?: string | null; schedule_rule_id?: string | null; start_at: string; duration_minutes?: number; subject: string; material?: string | null; location?: string | null; status?: string; created_at?: string | null; updated_at?: string | null };
+        Update: { id?: string; tenant_id?: string; class_id?: string | null; student_id?: string | null; schedule_rule_id?: string | null; start_at?: string; duration_minutes?: number; subject?: string; material?: string | null; location?: string | null; status?: string; created_at?: string | null; updated_at?: string | null };
         Relationships: [];
       };
       attendance: {

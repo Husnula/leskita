@@ -4,13 +4,14 @@ import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
 import { useFeedback } from "@/components/UiFeedback";
 import { formatRupiah } from "@/lib/format";
-import { subjectUnitPrice, type SubjectFeeRow } from "@/lib/students";
+import { subjectUnitPrice, classUnitPrice, type SubjectFeeRow } from "@/lib/students";
 
 type SessionRow = {
   id: string;
   subject: string;
   start_at: string;
   status: string;
+  material: string | null;
   student_id: string | null;
   class_id: string | null;
   students: { name: string } | null;
@@ -18,6 +19,7 @@ type SessionRow = {
 };
 type AttendanceRow = { id: string; session_id: string; student_id: string; status: string; note: string | null };
 type StudentOpt = { id: string; name: string; fee_type?: string | null; fee_amount?: number | null };
+type MemberFee = { fee_type: string | null; fee_amount: number | null };
 
 const STATUS_LABEL: Record<string, string> = { PRESENT: "Hadir", ABSENT_BILLABLE: "Absen (Tagih)", ABSENT_FREE: "Absen (Gratis)" };
 
@@ -30,6 +32,8 @@ export default function AttendancePage() {
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [participants, setParticipants] = useState<StudentOpt[]>([]);
   const [enrollments, setEnrollments] = useState<Record<string, SubjectFeeRow[]>>({});
+  const [memberFees, setMemberFees] = useState<Record<string, MemberFee>>({});
+  const [material, setMaterial] = useState("");
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [bulkSaving, setBulkSaving] = useState(false);
@@ -53,7 +57,7 @@ export default function AttendancePage() {
     const end = dayjs(date).endOf("day").toISOString();
     const { data } = await supabase
       .from("sessions")
-      .select("id, subject, start_at, status, student_id, class_id, students(name), classes(name)")
+      .select("id, subject, start_at, status, material, student_id, class_id, students(name), classes(name)")
       .eq("tenant_id", tenantId)
       .gte("start_at", start)
       .lte("start_at", end)
@@ -69,7 +73,7 @@ export default function AttendancePage() {
   useEffect(() => { fetchSessions(); }, [fetchSessions]);
 
   const fetchAttendance = useCallback(async () => {
-    if (!selected || !tenantId) { setRows([]); setParticipants([]); setEnrollments({}); return; }
+    if (!selected || !tenantId) { setRows([]); setParticipants([]); setEnrollments({}); setMemberFees({}); return; }
     const { data } = await supabase
       .from("attendance")
       .select("*")
@@ -77,12 +81,15 @@ export default function AttendancePage() {
       .eq("session_id", selected) as { data: AttendanceRow[] | null };
     setRows(data ?? []);
     const sess = sessions.find((s) => s.id === selected);
-    if (!sess) { setParticipants([]); setEnrollments({}); return; }
+    if (!sess) { setParticipants([]); setEnrollments({}); setMemberFees({}); return; }
+    setMaterial(sess.material ?? "");
 
     let list: StudentOpt[] = [];
+    const fees: Record<string, MemberFee> = {};
     if (sess.class_id) {
-      const { data: members } = await supabase.from("class_members").select("student_id").eq("tenant_id", tenantId).eq("class_id", sess.class_id).eq("status", "ACTIVE") as { data: { student_id: string }[] | null };
+      const { data: members } = await supabase.from("class_members").select("student_id, fee_type, fee_amount").eq("tenant_id", tenantId).eq("class_id", sess.class_id).eq("status", "ACTIVE") as { data: { student_id: string; fee_type: string | null; fee_amount: number | null }[] | null };
       const ids = members?.map((m) => m.student_id) ?? [];
+      for (const m of members ?? []) fees[m.student_id] = { fee_type: m.fee_type, fee_amount: m.fee_amount };
       if (ids.length) {
         const { data: studentsData } = await supabase.from("students").select("id, name, fee_type, fee_amount").eq("tenant_id", tenantId).eq("status", "ACTIVE").in("id", ids) as { data: StudentOpt[] | null };
         list = studentsData ?? [];
@@ -92,6 +99,7 @@ export default function AttendancePage() {
       list = data ? [data] : [];
     }
     setParticipants(list);
+    setMemberFees(fees);
 
     // Tarif per mapel: dipakai untuk menulis unit_price/charge_amount di absensi.
     if (!list.length) return setEnrollments({});
@@ -111,15 +119,35 @@ export default function AttendancePage() {
   }, [selected, tenantId, sessions]);
   useEffect(() => { fetchAttendance(); }, [fetchAttendance]);
 
-  const unitFor = (student: StudentOpt, subject: string) =>
-    subjectUnitPrice(enrollments[student.id], subject, { fee_type: student.fee_type, fee_amount: student.fee_amount });
+  const unitFor = (student: StudentOpt, sess: SessionRow) => {
+    // Kelas grup: tarif peserta kelas (class_members) yang berlaku, bukan snapshot siswa.
+    if (sess.class_id) {
+      const member = memberFees[student.id];
+      if (member) return classUnitPrice(member);
+    }
+    return subjectUnitPrice(enrollments[student.id], sess.subject, { fee_type: student.fee_type, fee_amount: student.fee_amount });
+  };
+
+  /** Simpan materi pertemuan (satu baris untuk semua peserta). */
+  const saveMaterial = async () => {
+    if (!selected) return;
+    const sess = sessions.find((s) => s.id === selected);
+    if (!sess || (sess.material ?? "") === material) return;
+    const { error } = await supabase.from("sessions").update({ material } as never).eq("id", selected);
+    if (error) {
+      toast("Materi gagal disimpan. Jalankan migrasi 017_faseF_kartu_jadwal.sql.", "error");
+      return;
+    }
+    setSessions((prev) => prev.map((s) => (s.id === selected ? { ...s, material } : s)));
+    toast("Materi pertemuan disimpan.", "success");
+  };
 
   /** Simpan satu baris absensi. Nominal per mapel ditulis supaya Generate Tagihan akurat. */
-  const applyMark = async (student: StudentOpt, status: string, subject: string): Promise<boolean> => {
+  const applyMark = async (student: StudentOpt, status: string, sess: SessionRow): Promise<boolean> => {
     if (!tenantId || !selected) return false;
     const existing = rows.find((r) => r.student_id === student.id);
     const billable = status !== "ABSENT_FREE";
-    const unit = unitFor(student, subject);
+    const unit = unitFor(student, sess);
     const base = { status, billable };
     const charge = { unit_price: billable ? unit.unitAmount : 0, charge_amount: billable ? unit.unitAmount : 0 };
 
@@ -171,7 +199,7 @@ export default function AttendancePage() {
     const sess = sessions.find((s) => s.id === selected);
     if (!sess) return;
     setSavingId(student.id);
-    const ok = await applyMark(student, status, sess.subject);
+    const ok = await applyMark(student, status, sess);
     setSavingId(null);
     if (!ok) return;
 
@@ -181,7 +209,7 @@ export default function AttendancePage() {
       setSessions((prev) => prev.map((s) => (s.id === sess.id ? { ...s, status: "DONE" } : s)));
     }
 
-    const unit = unitFor(student, sess.subject);
+    const unit = unitFor(student, sess);
     toast(
       unit.isPerSession
         ? `Absensi disimpan — ${formatRupiah(unit.unitAmount)}/sesi masuk saat Generate Tagihan.`
@@ -196,7 +224,7 @@ export default function AttendancePage() {
     setBulkSaving(true);
     let failed = 0;
     for (const student of participants) {
-      const ok = await applyMark(student, "PRESENT", sess.subject);
+      const ok = await applyMark(student, "PRESENT", sess);
       if (!ok) failed++;
     }
     if (sess.status === "SCHEDULED") {
@@ -267,9 +295,19 @@ export default function AttendancePage() {
                     <div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center font-bold text-brand-700">{sess.classes?.name?.charAt(0) ?? sess.students?.name?.charAt(0) ?? "?"}</div><div><div className="font-bold text-slate-800">{sess.classes?.name ?? sess.students?.name ?? "Kelas"}</div><div className="text-xs text-slate-600">{sess.subject} · {participants.length} siswa · {doneCount} ditandai</div></div></div>
                     <button onClick={markAllPresent} disabled={bulkSaving || doneCount === participants.length} className="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold disabled:opacity-40 flex items-center gap-1.5"><i className={`ti ${bulkSaving ? "ti-loader-2 animate-spin" : "ti-checks"}`} />Tandai semua hadir</button>
                   </div>
+                  <label className="block">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Materi pertemuan (opsional)</span>
+                    <input
+                      value={material}
+                      onChange={(e) => setMaterial(e.target.value)}
+                      onBlur={saveMaterial}
+                      placeholder="Contoh: pecahan senilai"
+                      className="mt-1 w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 outline-none"
+                    />
+                  </label>
                   <div className="space-y-3">{participants.map((student) => {
                     const att = rows.find((r) => r.student_id === student.id);
-                    const unit = unitFor(student, sess.subject);
+                    const unit = unitFor(student, sess);
                     return <div key={student.id} className="rounded-2xl border border-slate-100 p-4 space-y-3">
                       <div className="flex justify-between items-center gap-2">
                         <div>

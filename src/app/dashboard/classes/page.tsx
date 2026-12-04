@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none";
@@ -93,13 +94,13 @@ export default function ClassesPage() {
               : classes.length===0 ? <tr><td colSpan={7} className="py-20 text-center"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-slate-100"><i className="ti ti-category text-3xl text-slate-300" /></div><p className="text-sm text-slate-500">Belum ada kelas. Buat kelas pertama.</p></td></tr>
               : classes.map(c=>(
                 <tr key={c.id} className="hover:bg-slate-50 group">
-                  <td className="px-6 py-4 text-sm font-bold text-slate-800">{c.name}</td>
+                  <td className="px-6 py-4 text-sm font-bold text-slate-800"><Link href={`/dashboard/classes/${c.id}`} className="hover:text-brand-700">{c.name}</Link></td>
                   <td className="px-6 py-4"><span className={`text-[11px] font-bold px-2 py-1 rounded-full ${c.class_type==='GROUP'?'bg-brand-50 text-brand-700':'bg-slate-100 text-slate-600'}`}>{c.class_type}</span></td>
                   <td className="px-6 py-4 text-sm text-slate-600">{c.subject}</td>
                   <td className="px-6 py-4 text-sm text-slate-600">{c.duration_minutes} menit</td>
                   <td className="px-6 py-4 text-sm font-semibold text-slate-800">Rp {Number(c.default_fee_amount).toLocaleString('id-ID')}</td>
                   <td className="px-6 py-4 text-sm text-slate-600">{c.location ?? '-'}</td>
-                  <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1.5"><button onClick={()=>manageMembers(c)} title="Kelola siswa" className="h-8 px-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold flex items-center gap-1 hover:border-brand-300 hover:text-brand-600"><i className="ti ti-users" />Siswa</button><button onClick={()=>openEdit(c)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300 hover:text-brand-600"><i className="ti ti-pencil" /></button><button onClick={()=>handleDelete(c.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50"><i className="ti ti-trash" /></button></div></td>
+                  <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1.5"><Link href={`/dashboard/classes/${c.id}`} title="Kartu kelas" className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300 hover:text-brand-600"><i className="ti ti-id-badge-2" /></Link><button onClick={()=>manageMembers(c)} title="Kelola siswa" className="h-8 px-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold flex items-center gap-1 hover:border-brand-300 hover:text-brand-600"><i className="ti ti-users" />Siswa</button><button onClick={()=>openEdit(c)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center hover:border-brand-300 hover:text-brand-600"><i className="ti ti-pencil" /></button><button onClick={()=>handleDelete(c.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50"><i className="ti ti-trash" /></button></div></td>
                 </tr>
               ))}
             </tbody>

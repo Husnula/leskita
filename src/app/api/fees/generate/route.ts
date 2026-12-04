@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
 import { generateInvoiceNo } from "@/lib/format";
-import { buildMonthlyDrafts, buildPerSessionDraftsBySubject, mergePerSessionIntoMonthly, type PlanRow, type StudentRow } from "@/lib/fees";
+import { buildMonthlyDrafts, buildPerSessionDraftsBySubject, mergePerSessionIntoMonthly, type ClassFeeRow, type PlanRow, type StudentRow } from "@/lib/fees";
 import { formatRupiah } from "@/lib/format";
 import type { SubjectFeeRow } from "@/lib/students";
 
@@ -16,7 +16,7 @@ type TenantRow = {
   plan: { name: string; student_limit: number } | null;
 };
 
-type AttendanceRow = { id: string; student_id: string; sessions: { subject: string | null } | null };
+type AttendanceRow = { id: string; student_id: string; charge_amount: number | null; sessions: { subject: string | null } | null };
 
 function monthBounds(period: string) {
   const [y, m] = period.split("-").map(Number);
@@ -104,6 +104,36 @@ export async function POST(request: Request) {
       }
     }
 
+    // Kelas grup: tarif per peserta (class_members) ikut ditagihkan bulanan.
+    // Tanpa ini, Tono yang ikut "Kelas Fokus TKA" tidak pernah ditagih kelasnya.
+    const classFeesByStudent = new Map<string, ClassFeeRow[]>();
+    const { data: memberRows } = await supabaseAdmin
+      .from("class_members")
+      .select("student_id, fee_type, fee_amount, class_id, classes!inner(name, subject, default_fee_amount, status)")
+      .eq("tenant_id", profile.tenant_id)
+      .eq("status", "ACTIVE") as {
+      data: {
+        student_id: string;
+        fee_type: string | null;
+        fee_amount: number | null;
+        class_id: string;
+        classes: { name: string; subject: string; default_fee_amount: number | null; status: string } | null;
+      }[] | null;
+    };
+    for (const row of memberRows ?? []) {
+      if (!row.classes || row.classes.status !== "ACTIVE") continue;
+      const list = classFeesByStudent.get(row.student_id) ?? [];
+      list.push({
+        class_id: row.class_id,
+        class_name: row.classes.name,
+        subject: row.classes.subject,
+        fee_type: row.fee_type,
+        // Tarif peserta kosong → pakai tarif default kelas.
+        fee_amount: Number(row.fee_amount) || Number(row.classes.default_fee_amount) || 0,
+      });
+      classFeesByStudent.set(row.student_id, list);
+    }
+
     const planIds = Array.from(new Set([
       ...activeStudents.map((s) => s.pricing_plan_id).filter((x): x is string => Boolean(x)),
       ...enrollmentPlanIds,
@@ -149,7 +179,7 @@ export async function POST(request: Request) {
     const monthly = buildMonthlyDrafts(activeStudents, plans, planUsage, existingIds, {
       period,
       prorate: Boolean(settings?.prorate_first_month),
-    }, enrollmentsByStudent);
+    }, enrollmentsByStudent, classFeesByStudent);
 
     // --- Kelompokkan siswa per family untuk grouping tagihan ---
     // Map: family_id -> daftar student index di activeStudents
@@ -170,7 +200,7 @@ export async function POST(request: Request) {
     const { startIso, endIso } = monthBounds(period);
     const { data: attendanceRows, error: attendanceError } = await supabaseAdmin
       .from("attendance")
-      .select("id, student_id, sessions!inner(start_at, subject)")
+      .select("id, student_id, charge_amount, sessions!inner(start_at, subject)")
       .eq("tenant_id", profile.tenant_id)
       .eq("billable", true)
       .is("fee_id", null)
@@ -194,6 +224,7 @@ export async function POST(request: Request) {
           id: row.id,
           student_id: row.student_id,
           subject: row.sessions?.subject ?? null,
+          charge_amount: row.charge_amount,
         }))
       );
       perSessionDrafts = built.drafts;
