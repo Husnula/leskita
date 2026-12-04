@@ -8,6 +8,8 @@ import "dayjs/locale/id";
 import { formatRupiah } from "@/lib/format";
 import { sessionStatusLabel } from "@/lib/schedule";
 
+export const runtime = "edge";
+
 dayjs.locale("id");
 
 const DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
