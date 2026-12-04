@@ -236,7 +236,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       )}
       <div className="flex-1 flex flex-col overflow-hidden h-screen min-w-0 bg-surface">
-        <header className="h-[64px] md:h-[76px] bg-white/80 backdrop-blur-md border-b border-slate-200 flex items-center px-4 md:px-8 gap-4 md:gap-6 shrink-0 sticky top-0 z-10">
+        <header className="h-[64px] md:h-[76px] bg-white/80 backdrop-blur-md border-b border-slate-200 flex items-center px-4 md:px-8 gap-4 md:gap-6 shrink-0 sticky top-0 z-30">
           <div className="flex md:hidden items-center gap-2 mr-auto"><img src="/logo-icon.svg" alt="LesKita" className="w-8 h-8 rounded-lg" /><div className="text-lg font-bold text-slate-800 tracking-tight">LesKita</div></div>
           <button onClick={()=>setCmdOpen(true)} className="hidden md:flex items-center gap-3 bg-slate-100 hover:bg-slate-200/70 border border-transparent focus-within:bg-white focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-500/10 rounded-xl py-2.5 px-4 flex-1 max-w-[400px] text-left transition-all"><i className="ti ti-search text-[18px] text-slate-400" /><span className="text-[14px] text-slate-400 font-medium">Cari siswa, tagihan...</span><span className="ml-auto hidden sm:flex items-center gap-1 opacity-50"><kbd className="text-[10px] px-1.5 py-0.5 rounded-md border border-slate-300 bg-white">Ctrl</kbd><kbd className="text-[10px] px-1.5 py-0.5 rounded-md border border-slate-300 bg-white">K</kbd></span></button>
           <div className="ml-auto flex items-center gap-1 md:gap-3">
