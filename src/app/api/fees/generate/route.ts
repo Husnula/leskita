@@ -83,30 +83,13 @@ export async function POST(request: Request) {
       });
     }
 
-    const planIds = Array.from(new Set(activeStudents.map((s) => s.pricing_plan_id).filter((x): x is string => Boolean(x))));
-    let plans: PlanRow[] = [];
-    if (planIds.length > 0) {
-      const { data: planRows } = await supabaseAdmin
-        .from("pricing_plans")
-        .select("id, name, amount, billing_type, group_billing, applies_to")
-        .eq("tenant_id", profile.tenant_id)
-        .in("id", planIds) as { data: PlanRow[] | null };
-      plans = planRows ?? [];
-    }
-
-    // Jumlah siswa aktif per tarif, untuk pembagian patungan.
-    const planUsage = new Map<string, number>();
-    for (const s of activeStudents) {
-      if (!s.pricing_plan_id) continue;
-      planUsage.set(s.pricing_plan_id, (planUsage.get(s.pricing_plan_id) ?? 0) + 1);
-    }
-
-    // Mapel terdaftar per siswa = sumber tarif per sesi per mapel (Fase F).
+    // Mapel terdaftar per siswa = sumber tarif bulanan & per sesi (Fase E/F).
     // Kalau migrasi 015 belum jalan, peta kosong dan tarif jatuh ke snapshot siswa.
     const enrollmentsByStudent = new Map<string, SubjectFeeRow[]>();
+    const enrollmentPlanIds = new Set<string>();
     const { data: enrollmentRows, error: enrollmentError } = await supabaseAdmin
       .from("student_subjects")
-      .select("student_id, subject, fee_type, fee_amount")
+      .select("student_id, subject, pricing_plan_id, fee_type, fee_amount")
       .eq("tenant_id", profile.tenant_id)
       .eq("status", "ACTIVE") as {
       data: (SubjectFeeRow & { student_id: string })[] | null;
@@ -117,9 +100,36 @@ export async function POST(request: Request) {
         const list = enrollmentsByStudent.get(row.student_id) ?? [];
         list.push(row);
         enrollmentsByStudent.set(row.student_id, list);
+        if (row.pricing_plan_id) enrollmentPlanIds.add(row.pricing_plan_id);
       }
     }
 
+    const planIds = Array.from(new Set([
+      ...activeStudents.map((s) => s.pricing_plan_id).filter((x): x is string => Boolean(x)),
+      ...enrollmentPlanIds,
+    ]));
+    let plans: PlanRow[] = [];
+    if (planIds.length > 0) {
+      const { data: planRows } = await supabaseAdmin
+        .from("pricing_plans")
+        .select("id, name, amount, billing_type, group_billing, applies_to")
+        .eq("tenant_id", profile.tenant_id)
+        .in("id", planIds) as { data: PlanRow[] | null };
+      plans = planRows ?? [];
+    }
+
+    // Jumlah pendaftaran aktif per tarif, untuk pembagian patungan per mapel.
+    const planUsage = new Map<string, number>();
+    for (const row of enrollmentRows ?? []) {
+      if (!row.pricing_plan_id) continue;
+      planUsage.set(row.pricing_plan_id, (planUsage.get(row.pricing_plan_id) ?? 0) + 1);
+    }
+    if (enrollmentError) {
+      for (const s of activeStudents) {
+        if (!s.pricing_plan_id) continue;
+        planUsage.set(s.pricing_plan_id, (planUsage.get(s.pricing_plan_id) ?? 0) + 1);
+      }
+    }
     const { data: settings } = await supabaseAdmin
       .from("teacher_settings")
       .select("*")
@@ -139,17 +149,14 @@ export async function POST(request: Request) {
     const monthly = buildMonthlyDrafts(activeStudents, plans, planUsage, existingIds, {
       period,
       prorate: Boolean(settings?.prorate_first_month),
-    });
+    }, enrollmentsByStudent);
 
     // --- Kelompokkan siswa per family untuk grouping tagihan ---
     // Map: family_id -> daftar student index di activeStudents
-    const familyGroups = new Map<string, number[]>();
     const studentToFamily = new Map<string, string>(); // student_id -> family_id
     for (let i = 0; i < activeStudents.length; i++) {
       const s = activeStudents[i];
       const fam = s.family_id ?? `ind_${s.id}`; // tiap siswa tanpa family_id tetap punya group sendiri
-      if (!familyGroups.has(fam)) familyGroups.set(fam, []);
-      familyGroups.get(fam)!.push(i);
       studentToFamily.set(s.id, fam);
     }
 
@@ -198,20 +205,24 @@ export async function POST(request: Request) {
     // Siswa bermapel bulanan + per sesi tetap satu tagihan: gabung nominal sesi
     // ke draft bulanan, dan ingat baris absensi yang ikut terbayar.
     const mergedAttendanceIds = new Map<string, string[]>();
+    let mergedUnits = 0;
+    let mergedTotal = 0;
     for (const draft of perSessionDrafts) {
       const monthlyDraft = monthly.drafts.find((m) => m.student_id === draft.student_id);
       if (!monthlyDraft) continue;
       mergedAttendanceIds.set(draft.student_id, draft.attendance_ids ?? []);
+      mergedUnits += draft.quantity;
+      mergedTotal += draft.gross ?? draft.amount;
     }
     perSessionDrafts = mergePerSessionIntoMonthly(monthly.drafts, perSessionDrafts);
     perSessionUnits = perSessionDrafts.reduce((sum, d) => sum + d.quantity, 0);
-    perSessionStudents = perSessionDrafts.length;
+    perSessionStudents = perSessionDrafts.length + mergedAttendanceIds.size;
 
     if (monthly.drafts.length === 0 && perSessionDrafts.length === 0) {
       return NextResponse.json({
         success: true, created: 0, total: 0,
         skipped: monthly.skipped,
-        perSession: { ready: perSessionReady, students: 0, units: 0, skipped: perSessionSkipped },
+        perSession: { ready: perSessionReady, students: 0, units: 0, mergedUnits: 0, mergedTotal: 0, skipped: perSessionSkipped },
         message: "Tidak ada tagihan baru untuk periode ini.",
       });
     }
@@ -226,7 +237,6 @@ export async function POST(request: Request) {
     // Untuk setiap family group, kita akan membuat 1 fee jika ada multiple students,
     // atau fee per siswa jika hanya 1.
     const familyTotal = new Map<string, number>(); // total amount per family
-    const familyDiscount = new Map<string, number>(); // total discount per family
     const billedFamilyGroups = new Map<
       string,
       { student_id: string; student_name: string; amount: number; discount: number; description: string }[]
@@ -243,10 +253,8 @@ export async function POST(request: Request) {
       const draft = monthly.drafts[existingDraftIdx];
 
       if (!familyTotal.has(fam)) familyTotal.set(fam, 0);
-      if (!familyDiscount.has(fam)) familyDiscount.set(fam, 0);
 
       familyTotal.set(fam, familyTotal.get(fam)! + draft.amount);
-      familyDiscount.set(fam, familyDiscount.get(fam)! + (Number(activeStudents[i].discount_amount) || 0));
 
       if (!billedFamilyGroups.has(fam)) billedFamilyGroups.set(fam, []);
       billedFamilyGroups.get(fam)!.push({
@@ -276,11 +284,9 @@ export async function POST(request: Request) {
           ? `${descParts.join(" | ")} | (kelompok ${groupStudents.length} anak)`
           : groupStudents[0].description;
 
-      // Tambah info potongan jika ada
-      const dfTotal = familyDiscount.get(famId)!;
-      const finalDescription = dfTotal > 0
-        ? `${description} · potongan ${formatRupiah(dfTotal)}`
-        : description;
+      // Deskripsi tiap siswa sudah memuat potongannya masing-masing — jangan
+      // mengulang total potongan di akhir deskripsi (dulu tampil dua kali).
+      const finalDescription = description;
 
       // Buat fee tunggal untuk family
       const invoiceNo = generateInvoiceNo();
@@ -393,6 +399,8 @@ export async function POST(request: Request) {
         students: perSessionStudents,
         units: perSessionUnits,
         total: perSessionTotal,
+        mergedUnits,
+        mergedTotal,
         skipped: perSessionSkipped,
       },
       total: monthlyTotal + perSessionTotal,

@@ -18,7 +18,6 @@ export async function lookupByParentEmail(email: string) {
   if (error) return { success: false, message: error.message };
   if (!students || students.length === 0) return { success: false, message: "Tidak ada siswa dengan email wali tersebut." };
   const studentIds = students.map(s=>s.id);
-  const tenantId = students[0].tenant_id;
   // Mapel privat bisa lebih dari satu; tabel baru boleh belum ada saat migrasi tertunda.
   const { data: enrollmentRows } = await supabaseAdmin
     .from('student_subjects')
@@ -32,7 +31,22 @@ export async function lookupByParentEmail(email: string) {
     if (!list.some((subject) => subject.toLowerCase() === row.subject.toLowerCase())) list.push(row.subject);
     subjectsByStudent[row.student_id] = list;
   }
-  const { data: fees } = await supabaseAdmin.from('fees').select('id, period, amount, status, due_date, invoice_no').in('student_id', studentIds).order('due_date', { ascending: false }).limit(20) as { data: { id: string; period: string; amount: number; status: string; due_date: string; invoice_no: string | null }[] | null };
+  type ParentFee = { id: string; period: string; amount: number; status: string; due_date: string; invoice_no: string | null };
+  const { data: directFees } = await supabaseAdmin.from('fees').select('id, period, amount, status, due_date, invoice_no').in('student_id', studentIds).order('due_date', { ascending: false }).limit(20) as { data: ParentFee[] | null };
+  // Tagihan gabungan keluarga punya student_id = null, jadi ambil lewat tabel link.
+  // Kalau migrasi 012 belum jalan, linkError diabaikan dan portal tetap jalan.
+  const { data: feeLinks, error: linkError } = await supabaseAdmin.from('fee_student_link').select('fee_id').in('student_id', studentIds) as { data: { fee_id: string }[] | null; error: { message: string } | null };
+  let linkedFees: ParentFee[] = [];
+  const linkedIds = Array.from(new Set((feeLinks ?? []).map((row) => row.fee_id)));
+  if (!linkError && linkedIds.length) {
+    const { data } = await supabaseAdmin.from('fees').select('id, period, amount, status, due_date, invoice_no').in('id', linkedIds).limit(20) as { data: ParentFee[] | null };
+    linkedFees = data ?? [];
+  }
+  const feeMap = new Map<string, ParentFee>();
+  for (const fee of [...(directFees ?? []), ...linkedFees]) feeMap.set(fee.id, fee);
+  const fees = Array.from(feeMap.values())
+    .sort((a, b) => String(b.due_date).localeCompare(String(a.due_date)))
+    .slice(0, 20);
   const { data: reports } = await supabaseAdmin.from('reports').select('id, material, progress, score, published_at, created_at, student_id').in('student_id', studentIds).not('published_at','is',null).order('created_at', { ascending: false }).limit(20) as { data: { id: string; material: string; progress: string; score: number | null; published_at: string | null; student_id: string }[] | null };
   const { data: sessions } = await supabaseAdmin.from('sessions').select('id, subject, start_at, status, student_id').in('student_id', studentIds).gte('start_at', new Date(Date.now()-7*86400000).toISOString()).order('start_at', { ascending: true }).limit(20) as { data: { id: string; subject: string; start_at: string; status: string; student_id: string }[] | null };
   return { success: true, students, subjectsByStudent, fees: fees ?? [], reports: reports ?? [], sessions: sessions ?? [] };

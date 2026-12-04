@@ -27,7 +27,7 @@ export default function SchedulePage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formData, setFormData] = useState({ student_id: "", class_id: "", start_time: "14:00", duration_minutes: 90, subject: "", location: "" });
+  const [formData, setFormData] = useState({ student_id: "", class_id: "", date: dayjs().format("YYYY-MM-DD"), start_time: "14:00", duration_minutes: 90, subject: "", location: "" });
   const fetchData = useCallback(async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -84,32 +84,39 @@ export default function SchedulePage() {
       setFormData(prev => ({ ...prev, class_id: value, student_id: "", subject: cl?.subject ?? prev.subject, duration_minutes: cl?.duration_minutes ?? prev.duration_minutes, location: cl?.location ?? prev.location }));
     } else setFormData(prev => ({ ...prev, [name]: value }));
   };
-  const hasOverlap = (newStart: Date, newEnd: Date) => {
-    return sessions.some(s => {
-      if (editingId && s.id === editingId) return false;
-      if (!dayjs(s.start_at).isSame(dayjs(newStart), 'day')) return false;
-      const sStart = new Date(s.start_at);
-      const sEnd = new Date(sStart.getTime() + s.duration_minutes * 60000);
-      return newStart < sEnd && newEnd > sStart;
+  // Cek bentrok langsung ke database: tanggal simpan bisa beda dari hari yang tampil.
+  const hasOverlapOnDate = async (date: string, newStart: Date, newEnd: Date) => {
+    if (!tenantId) return false;
+    const { data } = await supabase
+      .from('sessions')
+      .select('id, start_at, duration_minutes')
+      .eq('tenant_id', tenantId)
+      .gte('start_at', dayjs(date).startOf('day').toISOString())
+      .lte('start_at', dayjs(date).endOf('day').toISOString()) as { data: { id: string; start_at: string; duration_minutes: number }[] | null };
+    return (data ?? []).some((row) => {
+      if (editingId && row.id === editingId) return false;
+      const start = new Date(row.start_at);
+      const end = new Date(start.getTime() + row.duration_minutes * 60000);
+      return newStart < end && newEnd > start;
     });
   };
-  const openAdd = () => { setEditingId(null); setFormData({ student_id: "", class_id: "", start_time: "14:00", duration_minutes: 90, subject: "", location: "" }); setIsModalOpen(true); };
+  const openAdd = () => { setEditingId(null); setFormData({ student_id: "", class_id: "", date: selectedDate.format("YYYY-MM-DD"), start_time: "14:00", duration_minutes: 90, subject: "", location: "" }); setIsModalOpen(true); };
   const openEdit = (s: SessionRow) => {
     setEditingId(s.id);
     const d = dayjs(s.start_at);
     // Supaya tanggal simpan tetap benar walau sesi dibuka dari tampilan pekan.
     setSelectedDate(d);
-    setFormData({ student_id: s.student_id ?? "", class_id: s.class_id ?? "", subject: s.subject, start_time: d.format('HH:mm'), duration_minutes: s.duration_minutes, location: s.location ?? "" });
+    setFormData({ student_id: s.student_id ?? "", class_id: s.class_id ?? "", date: d.format("YYYY-MM-DD"), subject: s.subject, start_time: d.format('HH:mm'), duration_minutes: s.duration_minutes, location: s.location ?? "" });
     setIsModalOpen(true);
   };
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tenantId) return toast("Tenant tidak ditemukan.", "error");
     if (!formData.student_id && !formData.class_id) return toast("Pilih siswa atau kelas.", "error");
-    const startDateTime = selectedDate.format('YYYY-MM-DD') + 'T' + formData.start_time + ':00';
+    const startDateTime = formData.date + 'T' + formData.start_time + ':00';
     const newStart = new Date(startDateTime);
     const newEnd = new Date(newStart.getTime() + Number(formData.duration_minutes) * 60000);
-    if (hasOverlap(newStart, newEnd)) return toast("Jadwal bentrok dengan sesi lain di hari yang sama.", "error");
+    if (await hasOverlapOnDate(formData.date, newStart, newEnd)) return toast("Jadwal bentrok dengan sesi lain di hari yang sama.", "error");
     setIsSubmitting(true);
     try {
       if (editingId) {
@@ -119,7 +126,7 @@ export default function SchedulePage() {
         const { error } = await supabase.from('sessions').insert({ tenant_id: tenantId, student_id: formData.student_id || null, class_id: formData.class_id || null, start_at: newStart.toISOString(), duration_minutes: Number(formData.duration_minutes), subject: formData.subject, location: formData.location || null, status: 'SCHEDULED' } as never);
         if (error) throw error;
       }
-      setIsModalOpen(false); setEditingId(null); fetchSessions();
+      setIsModalOpen(false); setEditingId(null); setSelectedDate(dayjs(formData.date)); fetchSessions();
       toast("Jadwal sesi disimpan.", "success");
     } catch (err: unknown) { toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
@@ -236,7 +243,7 @@ export default function SchedulePage() {
       {isModalOpen && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in-up">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg flex flex-col overflow-hidden">
-            <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">{editingId ? "Edit Sesi" : "Buat Sesi Baru"}</h3><p className="text-xs text-slate-500">{selectedDate.format('dddd, D MMMM YYYY')}</p></div><button onClick={()=>setIsModalOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400"><i className="ti ti-x text-xl" /></button></div>
+            <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">{editingId ? "Edit Sesi" : "Buat Sesi Baru"}</h3><p className="text-xs text-slate-500">{formData.date ? dayjs(formData.date).format('dddd, D MMMM YYYY') : "Pilih tanggal"}</p></div><button onClick={()=>setIsModalOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400"><i className="ti ti-x text-xl" /></button></div>
             <form onSubmit={handleSubmit}>
               <div className="grid grid-cols-2 gap-5 p-6">
                 <FormField label="Pilih Siswa atau Kelas" required span2><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select name="student_id" value={formData.student_id} onChange={handleInputChange} className={inputClass} required={!formData.class_id}><option value="">-- Sesi privat --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select name="class_id" value={formData.class_id} onChange={handleInputChange} className={inputClass} required={!formData.student_id}><option value="">-- Kelas kelompok --</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></FormField>
@@ -256,6 +263,7 @@ export default function SchedulePage() {
                   )}
                   {formData.student_id && formSubjectOptions.length === 0 && <p className="text-[11px] text-slate-500">Siswa ini belum punya mapel terdaftar. Tambahkan dulu di Data Siswa.</p>}
                 </FormField>
+                <FormField label="Tanggal" required><input type="date" name="date" value={formData.date} onChange={handleInputChange} className={inputClass} required /></FormField>
                 <FormField label="Waktu Mulai" required><input type="time" name="start_time" value={formData.start_time} onChange={handleInputChange} className={inputClass} required /></FormField>
                 <FormField label="Durasi (Menit)" required><input type="number" name="duration_minutes" value={formData.duration_minutes} onChange={handleInputChange} min={15} step={15} className={inputClass} required /></FormField>
                 <FormField label="Lokasi" span2><input type="text" name="location" value={formData.location} onChange={handleInputChange} className={inputClass} placeholder="Ruang A / Online" /></FormField>

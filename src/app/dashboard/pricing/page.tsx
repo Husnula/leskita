@@ -48,15 +48,28 @@ export default function PricingPage() {
     setPlans(data ?? []);
 
     // Berapa siswa aktif memakai tiap tarif — dipakai untuk hitungan patungan.
-    const { data: studentRows } = await supabase
-      .from('students')
+    // Sumber utama: pendaftaran mapel (satu siswa bisa ikut beberapa tarif).
+    const counts: Record<string, number> = {};
+    const { data: subjectRows, error: subjectError } = await supabase
+      .from('student_subjects')
       .select('pricing_plan_id')
       .eq('tenant_id', profile.tenant_id)
-      .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null };
-    const counts: Record<string, number> = {};
-    for (const row of studentRows ?? []) {
-      if (!row.pricing_plan_id) continue;
-      counts[row.pricing_plan_id] = (counts[row.pricing_plan_id] ?? 0) + 1;
+      .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null; error: { message: string } | null };
+    if (!subjectError && subjectRows) {
+      for (const row of subjectRows) {
+        if (!row.pricing_plan_id) continue;
+        counts[row.pricing_plan_id] = (counts[row.pricing_plan_id] ?? 0) + 1;
+      }
+    } else {
+      const { data: studentRows } = await supabase
+        .from('students')
+        .select('pricing_plan_id')
+        .eq('tenant_id', profile.tenant_id)
+        .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null };
+      for (const row of studentRows ?? []) {
+        if (!row.pricing_plan_id) continue;
+        counts[row.pricing_plan_id] = (counts[row.pricing_plan_id] ?? 0) + 1;
+      }
     }
     setUsage(counts);
     setLoading(false);

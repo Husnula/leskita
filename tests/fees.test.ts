@@ -209,3 +209,59 @@ describe("mergePerSessionIntoMonthly", () => {
     expect(remaining).toHaveLength(1);
   });
 });
+
+describe("buildMonthlyDrafts dengan pendaftaran mapel", () => {
+  it("menjumlahkan semua mapel bulanan, bukan tertimpa tarif pertama", () => {
+    const enrollments = new Map([
+      ["s1", [
+        { subject: "Matematika", pricing_plan_id: "p1", fee_type: "MONTHLY", fee_amount: 300000 },
+        { subject: "Fisika", pricing_plan_id: null, fee_type: "MONTHLY", fee_amount: 250000 },
+      ]],
+    ]);
+    const { drafts } = buildMonthlyDrafts(
+      [student({ pricing_plan_id: "p1", fee_amount: 550000 })],
+      [plan({ amount: 300000 })],
+      usage({ p1: 1 }),
+      new Set(),
+      { period: "" },
+      enrollments
+    );
+    expect(drafts[0].amount).toBe(550000);
+    expect(drafts[0].description).toContain("Matematika");
+    expect(drafts[0].description).toContain("Fisika");
+  });
+
+  it("mapel per sesi tidak masuk tagihan bulanan", () => {
+    const enrollments = new Map([
+      ["s1", [
+        { subject: "Matematika", pricing_plan_id: null, fee_type: "MONTHLY", fee_amount: 300000 },
+        { subject: "Fisika", pricing_plan_id: null, fee_type: "PER_SESSION", fee_amount: 90000 },
+      ]],
+    ]);
+    const { drafts } = buildMonthlyDrafts(
+      [student({ fee_amount: 300000 })],
+      [],
+      usage({}),
+      new Set(),
+      { period: "" },
+      enrollments
+    );
+    expect(drafts[0].amount).toBe(300000);
+  });
+
+  it("siswa hanya mapel per sesi tetap dilewati tagihan bulanan", () => {
+    const enrollments = new Map([
+      ["s1", [{ subject: "Fisika", pricing_plan_id: null, fee_type: "PER_SESSION", fee_amount: 90000 }]],
+    ]);
+    const { drafts, skipped } = buildMonthlyDrafts(
+      [student({ fee_type: "MONTHLY", fee_amount: 0 })],
+      [],
+      usage({}),
+      new Set(),
+      { period: "" },
+      enrollments
+    );
+    expect(drafts).toHaveLength(0);
+    expect(skipped.perSession).toHaveLength(1);
+  });
+});

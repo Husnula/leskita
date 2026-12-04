@@ -24,7 +24,7 @@ type GenSummary = {
   period?: string;
   dueDate?: string;
   skipped: { perSession: GenNote[]; noFee: GenNote[]; existing: GenNote[] };
-  perSession?: { ready: boolean; created: number; students: number; units: number; total: number; skipped: GenNote[] };
+  perSession?: { ready: boolean; created: number; students: number; units: number; total: number; mergedUnits?: number; mergedTotal?: number; skipped: GenNote[] };
 };
 export default function FeesPage() {
   const { toast, confirm } = useFeedback();
@@ -176,8 +176,11 @@ export default function FeesPage() {
                 <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-slate-600"><i className="ti ti-repeat" /> Tagihan per sesi</div>
                 <div className="mt-1 text-sm font-bold text-slate-800">{genSummary.perSession?.created ?? 0} tagihan</div>
                 <div className="text-xs text-slate-500">
-                  {genSummary.perSession?.units ?? 0} pertemuan · {formatRupiah(genSummary.perSession?.total ?? 0)}
+                  {(genSummary.perSession?.units ?? 0) + (genSummary.perSession?.mergedUnits ?? 0)} pertemuan · {formatRupiah((genSummary.perSession?.total ?? 0) + (genSummary.perSession?.mergedTotal ?? 0))}
                 </div>
+                {(genSummary.perSession?.mergedUnits ?? 0) > 0 && (
+                  <div className="text-[11px] text-slate-500">{genSummary.perSession?.mergedUnits} pertemuan digabung ke tagihan bulanan</div>
+                )}
               </div>
             </div>
           )}
@@ -185,7 +188,7 @@ export default function FeesPage() {
           {(() => {
             const groups = [
               { key: "noFee", label: "Tarif belum diisi", tone: "warning", notes: genSummary.skipped.noFee },
-              { key: "perSession", label: "Per sesi (ditagih dari absensi)", tone: "brand", notes: genSummary.skipped.perSession },
+              { key: "perSession", label: "Per sesi tanpa absensi", tone: "brand", notes: genSummary.skipped.perSession },
               { key: "existing", label: "Sudah punya tagihan", tone: "slate", notes: genSummary.skipped.existing },
               { key: "attendance", label: "Absensi belum bisa ditagih", tone: "danger", notes: genSummary.perSession?.skipped ?? [] },
             ].filter(g => g.notes.length > 0);

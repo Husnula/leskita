@@ -117,7 +117,8 @@ describe("summarizeFeeLabel", () => {
     expect(summarizeFeeLabel([
       { subject: "Matematika", fee_type: "MONTHLY", fee_amount: 300000 },
       { subject: "Fisika", fee_type: "PER_SESSION", fee_amount: 90000 },
-    ])).toEqual({ monthlyTotal: 300000, perSessionCount: 1 });
+      { subject: "Kimia", fee_type: "PER_SESSION", fee_amount: 75000 },
+    ])).toEqual({ monthlyTotal: 300000, perSessionCount: 2, perSessionMin: 75000 });
   });
 });
 

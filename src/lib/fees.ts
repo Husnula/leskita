@@ -91,7 +91,8 @@ export function buildMonthlyDrafts(
   plans: PlanRow[],
   planUsage: Map<string, number>,
   existingIds: Set<string>,
-  options: { period: string; prorate?: boolean } = { period: "" }
+  options: { period: string; prorate?: boolean } = { period: "" },
+  enrollments?: Map<string, SubjectFeeRow[]>
 ) {
   const planById = new Map(plans.map((p) => [p.id, p]));
   const drafts: MonthlyDraft[] = [];
@@ -102,25 +103,47 @@ export function buildMonthlyDrafts(
   };
 
   for (const s of students) {
+    const enrollmentRows = enrollments?.get(s.id) ?? [];
+    const hasEnrollments = enrollmentRows.length > 0;
+    const monthlyRows = enrollmentRows.filter((row) => row.fee_type !== "PER_SESSION");
     const plan = s.pricing_plan_id ? planById.get(s.pricing_plan_id) ?? null : null;
     const billingType = plan?.billing_type ?? s.fee_type ?? "MONTHLY";
 
-    if (billingType === "PER_SESSION") {
+    // Mapel per sesi tidak ditagih di jalur bulanan (ditagih dari absensi).
+    if (hasEnrollments ? monthlyRows.length === 0 : billingType === "PER_SESSION") {
       skipped.perSession.push({ student: s.name, reason: "tarif per sesi" });
       continue;
     }
 
-    let amount = Number(s.fee_amount) || 0;
+    let amount = 0;
     const parts: string[] = ["Les Bulanan"];
 
-    if (plan) {
-      parts.push(`— ${plan.name}`);
-      if (plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL") {
-        const members = planUsage.get(plan.id) ?? 1;
-        amount = splitShare(Number(plan.amount) || amount, members);
-        parts.push(`(patungan ${members} anak)`);
-      } else {
-        amount = Number(plan.amount) || amount;
+    if (hasEnrollments) {
+      // Satu siswa bisa punya beberapa mapel bulanan — jumlahkan semuanya.
+      for (const row of monthlyRows) {
+        const rowPlan = row.pricing_plan_id ? planById.get(row.pricing_plan_id) ?? null : null;
+        let rowAmount = Number(row.fee_amount) || 0;
+        if (rowPlan) {
+          rowAmount = rowPlan.group_billing === "SPLIT_EQUAL" && rowPlan.applies_to !== "INDIVIDUAL"
+            ? splitShare(Number(rowPlan.amount) || rowAmount, planUsage.get(rowPlan.id) ?? 1)
+            : Number(rowPlan.amount) || rowAmount;
+        }
+        amount += rowAmount;
+      }
+      const names = monthlyRows.map((row) => (row.subject ?? "").trim()).filter(Boolean);
+      if (names.length) parts.push(`— ${names.join(", ")}`);
+    } else {
+      // Data lama tanpa pendaftaran mapel: pakai snapshot siswa + tarif katalog.
+      amount = Number(s.fee_amount) || 0;
+      if (plan) {
+        parts.push(`— ${plan.name}`);
+        if (plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL") {
+          const members = planUsage.get(plan.id) ?? 1;
+          amount = splitShare(Number(plan.amount) || amount, members);
+          parts.push(`(patungan ${members} anak)`);
+        } else {
+          amount = Number(plan.amount) || amount;
+        }
       }
     }
 

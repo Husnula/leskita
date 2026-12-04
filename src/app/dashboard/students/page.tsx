@@ -372,8 +372,10 @@ export default function StudentsPage() {
                         </>
                       ) : fee.perSessionCount > 0 ? (
                         <>
-                          <span className="text-sm font-semibold text-slate-800">{formatRupiah(Number(s.fee_amount))} <span className="text-[11px] font-medium text-slate-500">/sesi</span></span>
-                          <span className="text-[11px] font-medium text-slate-500">{fee.perSessionCount} mapel</span>
+                          <span className="text-sm font-semibold text-slate-800">
+                            {fee.perSessionCount > 1 ? "mulai " : ""}{formatRupiah(fee.perSessionMin)} <span className="text-[11px] font-medium text-slate-500">/sesi</span>
+                          </span>
+                          {fee.perSessionCount > 1 && <span className="text-[11px] font-medium text-slate-500">{fee.perSessionCount} mapel</span>}
                         </>
                       ) : (
                         <span className="text-sm font-medium text-slate-400">Belum diisi</span>
@@ -484,6 +486,17 @@ export default function StudentsPage() {
                       );
                     })}
                   </div>
+                  {(() => {
+                    const summary = summarizeFeeLabel(subjects);
+                    if (summary.monthlyTotal <= 0 && summary.perSessionCount === 0) return null;
+                    return (
+                      <p className="mt-3 text-xs font-semibold text-slate-600">
+                        {summary.monthlyTotal > 0 && <>Total bulanan {formatRupiah(summary.monthlyTotal)}</>}
+                        {summary.monthlyTotal > 0 && summary.perSessionCount > 0 && " · "}
+                        {summary.perSessionCount > 0 && `${summary.perSessionCount} mapel ditagih per sesi`}
+                      </p>
+                    );
+                  })()}
                   {plans.length === 0 && (
                     <Link href="/dashboard/pricing" className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-brand-600 hover:text-brand-700">
                       <i className="ti ti-tag text-base" /> Buat tarif dulu agar tidak mengetik nominal berulang

@@ -138,6 +138,7 @@ export function summarizeStudentFees(subjects: StudentSubjectInput[] | undefined
 
 export type SubjectFeeRow = {
   subject?: string | null;
+  pricing_plan_id?: string | null;
   fee_type?: string | null;
   fee_amount?: number | null;
 };
@@ -170,5 +171,8 @@ export function summarizeFeeLabel(subjects: StudentSubjectInput[] | undefined | 
     .filter((row) => row.fee_type !== "PER_SESSION")
     .reduce((total, row) => total + Math.max(Number(row.fee_amount) || 0, 0), 0);
   const perSession = rows.filter((row) => row.fee_type === "PER_SESSION");
-  return { monthlyTotal, perSessionCount: perSession.length };
+  const perSessionMin = perSession.length
+    ? Math.min(...perSession.map((row) => Math.max(Number(row.fee_amount) || 0, 0)))
+    : 0;
+  return { monthlyTotal, perSessionCount: perSession.length, perSessionMin };
 }
