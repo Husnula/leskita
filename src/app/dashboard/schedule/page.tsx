@@ -17,6 +17,7 @@ export default function SchedulePage() {
   const { toast, confirm } = useFeedback();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [students, setStudents] = useState<StudentOpt[]>([]);
+  const [studentSubjects, setStudentSubjects] = useState<Record<string, string[]>>({});
   const [classes, setClasses] = useState<ClassOpt[]>([]);
   const [loading, setLoading] = useState(true);
   const [tenantId, setTenantId] = useState<string | null>(null);
@@ -34,7 +35,25 @@ export default function SchedulePage() {
       if (profile) {
         setTenantId(profile.tenant_id);
         const { data: studentsData } = await supabase.from('students').select('id, name, subject').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE');
-        if (studentsData) setStudents(studentsData as StudentOpt[]);
+        if (studentsData) {
+          setStudents(studentsData as StudentOpt[]);
+          // Mapel per siswa: satu siswa bisa punya banyak mapel privat.
+          const options: Record<string, string[]> = {};
+          for (const s of studentsData as StudentOpt[]) options[s.id] = s.subject ? [s.subject] : [];
+          const { data: enrollmentRows, error: enrollmentError } = await supabase
+            .from('student_subjects')
+            .select('student_id, subject')
+            .eq('tenant_id', profile.tenant_id)
+            .eq('status', 'ACTIVE') as { data: { student_id: string; subject: string }[] | null; error: { message: string } | null };
+          if (!enrollmentError && enrollmentRows) {
+            for (const row of enrollmentRows) {
+              const list = options[row.student_id] ?? [];
+              if (!list.some((subject) => subject.toLowerCase() === row.subject.toLowerCase())) list.push(row.subject);
+              options[row.student_id] = list;
+            }
+          }
+          setStudentSubjects(options);
+        }
         const { data: classesData } = await supabase.from('classes').select('id, name, subject, duration_minutes, location').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE').eq('class_type', 'GROUP');
         if (classesData) setClasses(classesData as ClassOpt[]);
       }
@@ -55,7 +74,8 @@ export default function SchedulePage() {
     const { name, value } = e.target;
     if (name === 'student_id') {
       const st = students.find(s => s.id === value);
-      setFormData(prev => ({ ...prev, student_id: value, class_id: "", subject: st?.subject ?? prev.subject }));
+      const options = studentSubjects[value] ?? [];
+      setFormData(prev => ({ ...prev, student_id: value, class_id: "", subject: options[0] ?? st?.subject ?? prev.subject }));
     } else if (name === 'class_id') {
       const cl = classes.find(c => c.id === value);
       setFormData(prev => ({ ...prev, class_id: value, student_id: "", subject: cl?.subject ?? prev.subject, duration_minutes: cl?.duration_minutes ?? prev.duration_minutes, location: cl?.location ?? prev.location }));
@@ -119,6 +139,11 @@ export default function SchedulePage() {
     if (i >= startOffset + daysInMonth) return null;
     return i - startOffset + 1;
   });
+  // Mapel yang bisa dipilih untuk siswa terpilih (pendaftaran mapel, bukan teks bebas).
+  const studentSubjectOptions = formData.student_id ? (studentSubjects[formData.student_id] ?? []) : [];
+  const formSubjectOptions = formData.subject && !studentSubjectOptions.some((s) => s.toLowerCase() === formData.subject.toLowerCase())
+    ? [formData.subject, ...studentSubjectOptions]
+    : studentSubjectOptions;
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
@@ -173,8 +198,23 @@ export default function SchedulePage() {
             <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">{editingId ? "Edit Sesi" : "Buat Sesi Baru"}</h3><p className="text-xs text-slate-500">{selectedDate.format('dddd, D MMMM YYYY')}</p></div><button onClick={()=>setIsModalOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400"><i className="ti ti-x text-xl" /></button></div>
             <form onSubmit={handleSubmit}>
               <div className="grid grid-cols-2 gap-5 p-6">
-                <FormField label="Pilih Siswa atau Kelas" required span2><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select name="student_id" value={formData.student_id} onChange={handleInputChange} className={inputClass} required={!formData.class_id}><option value="">-- Sesi privat --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name} ({s.subject})</option>)}</select><select name="class_id" value={formData.class_id} onChange={handleInputChange} className={inputClass} required={!formData.student_id}><option value="">-- Kelas kelompok --</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></FormField>
-                <FormField label="Mata Pelajaran" required span2><input type="text" name="subject" value={formData.subject} onChange={handleInputChange} className={inputClass} required /></FormField>
+                <FormField label="Pilih Siswa atau Kelas" required span2><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select name="student_id" value={formData.student_id} onChange={handleInputChange} className={inputClass} required={!formData.class_id}><option value="">-- Sesi privat --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select name="class_id" value={formData.class_id} onChange={handleInputChange} className={inputClass} required={!formData.student_id}><option value="">-- Kelas kelompok --</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></FormField>
+                <FormField label="Mata Pelajaran" required span2>
+                  {formData.class_id ? (
+                    <div className={`${inputClass} flex items-center justify-between gap-2 bg-slate-100 text-slate-600`}>
+                      <span>{formData.subject || "-"}</span>
+                      <span className="text-[11px] font-medium">Ikut mapel kelas</span>
+                    </div>
+                  ) : formSubjectOptions.length > 0 ? (
+                    <select name="subject" value={formData.subject} onChange={handleInputChange} className={inputClass} required>
+                      <option value="">— Pilih mapel —</option>
+                      {formSubjectOptions.map((subject) => <option key={subject} value={subject}>{subject}</option>)}
+                    </select>
+                  ) : (
+                    <input type="text" name="subject" value={formData.subject} onChange={handleInputChange} className={inputClass} required />
+                  )}
+                  {formData.student_id && formSubjectOptions.length === 0 && <p className="text-[11px] text-slate-500">Siswa ini belum punya mapel terdaftar. Tambahkan dulu di Data Siswa.</p>}
+                </FormField>
                 <FormField label="Waktu Mulai" required><input type="time" name="start_time" value={formData.start_time} onChange={handleInputChange} className={inputClass} required /></FormField>
                 <FormField label="Durasi (Menit)" required><input type="number" name="duration_minutes" value={formData.duration_minutes} onChange={handleInputChange} min={15} step={15} className={inputClass} required /></FormField>
                 <FormField label="Lokasi" span2><input type="text" name="location" value={formData.location} onChange={handleInputChange} className={inputClass} placeholder="Ruang A / Online" /></FormField>

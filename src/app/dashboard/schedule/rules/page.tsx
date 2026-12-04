@@ -12,6 +12,7 @@ export default function ScheduleRulesPage() {
   const { toast, confirm } = useFeedback();
   const [rules, setRules] = useState<Rule[]>([]);
   const [students, setStudents] = useState<StudentOpt[]>([]);
+  const [studentSubjects, setStudentSubjects] = useState<Record<string, string[]>>({});
   const [classes, setClasses] = useState<ClassOpt[]>([]);
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -27,6 +28,22 @@ export default function ScheduleRulesPage() {
     setTenantId(profile.tenant_id);
     const { data: studs } = await supabase.from('students').select('id, name, subject').eq('tenant_id', profile.tenant_id).eq('status','ACTIVE') as { data: StudentOpt[] | null };
     setStudents(studs ?? []);
+    // Mapel per siswa (bisa lebih dari satu mapel privat).
+    const options: Record<string, string[]> = {};
+    for (const s of studs ?? []) options[s.id] = s.subject ? [s.subject] : [];
+    const { data: enrollmentRows, error: enrollmentError } = await supabase
+      .from('student_subjects')
+      .select('student_id, subject')
+      .eq('tenant_id', profile.tenant_id)
+      .eq('status', 'ACTIVE') as { data: { student_id: string; subject: string }[] | null; error: { message: string } | null };
+    if (!enrollmentError && enrollmentRows) {
+      for (const row of enrollmentRows) {
+        const list = options[row.student_id] ?? [];
+        if (!list.some((subject) => subject.toLowerCase() === row.subject.toLowerCase())) list.push(row.subject);
+        options[row.student_id] = list;
+      }
+    }
+    setStudentSubjects(options);
     const { data: cls } = await supabase.from('classes').select('id, name, subject, duration_minutes, location').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE').eq('class_type', 'GROUP') as { data: ClassOpt[] | null };
     setClasses(cls ?? []);
     try {
@@ -82,6 +99,10 @@ export default function ScheduleRulesPage() {
       toast(`Berhasil generate ${payload.length} sesi minggu ini. Cek Jadwal.`, "success");
     } catch (err: unknown) { toast((err as Error).message, "error"); } finally { setGenerating(false); }
   };
+  const formSubjectOptions = form.student_id ? (studentSubjects[form.student_id] ?? []) : [];
+  const availableSubjectOptions = form.subject && !formSubjectOptions.some((s) => s.toLowerCase() === form.subject.toLowerCase())
+    ? [form.subject, ...formSubjectOptions]
+    : formSubjectOptions;
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
@@ -116,8 +137,19 @@ export default function ScheduleRulesPage() {
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden">
             <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><h3 className="text-lg font-bold text-slate-800">Tambah Rule Rutin</h3><button onClick={()=>setIsOpen(false)} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400"><i className="ti ti-x" /></button></div>
             <form onSubmit={handleSubmit} className="p-6 grid grid-cols-2 gap-4">
-              <div className="col-span-2 flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Siswa atau kelas (opsional)</label><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select value={form.student_id} onChange={e=>{ const v=e.target.value; const st=students.find(s=>s.id===v); setForm({...form,student_id:v,class_id:"", subject: st?.subject ?? form.subject}); }} className={inputClass}><option value="">-- Privat / tanpa siswa --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name} ({s.subject})</option>)}</select><select value={form.class_id} onChange={e=>{ const v=e.target.value; const cl=classes.find(c=>c.id===v); setForm({...form,class_id:v,student_id:"",subject:cl?.subject ?? form.subject,duration_minutes:cl?.duration_minutes ?? form.duration_minutes,location:cl?.location ?? form.location}); }} className={inputClass}><option value="">-- Tanpa kelas kelompok --</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></div>
-              <div className="col-span-2 flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Mapel *</label><input value={form.subject} onChange={e=>setForm({...form,subject:e.target.value})} className={inputClass} required /></div>
+              <div className="col-span-2 flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Siswa atau kelas (opsional)</label><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select value={form.student_id} onChange={e=>{ const v=e.target.value; const options = studentSubjects[v] ?? []; const st=students.find(s=>s.id===v); setForm({...form,student_id:v,class_id:"", subject: options[0] ?? st?.subject ?? form.subject}); }} className={inputClass}><option value="">-- Privat / tanpa siswa --</option>{students.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select value={form.class_id} onChange={e=>{ const v=e.target.value; const cl=classes.find(c=>c.id===v); setForm({...form,class_id:v,student_id:"",subject:cl?.subject ?? form.subject,duration_minutes:cl?.duration_minutes ?? form.duration_minutes,location:cl?.location ?? form.location}); }} className={inputClass}><option value="">-- Tanpa kelas kelompok --</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></div>
+              <div className="col-span-2 flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Mapel *</label>
+                {form.class_id ? (
+                  <div className={`${inputClass} flex items-center justify-between gap-2 bg-slate-100 text-slate-600`}><span>{form.subject || "-"}</span><span className="text-[11px] font-medium">Ikut mapel kelas</span></div>
+                ) : availableSubjectOptions.length > 0 ? (
+                  <select value={form.subject} onChange={e=>setForm({...form,subject:e.target.value})} className={inputClass} required>
+                    <option value="">— Pilih mapel —</option>
+                    {availableSubjectOptions.map((subject) => <option key={subject} value={subject}>{subject}</option>)}
+                  </select>
+                ) : (
+                  <input value={form.subject} onChange={e=>setForm({...form,subject:e.target.value})} className={inputClass} required />
+                )}
+              </div>
               <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Hari *</label><select value={form.day_of_week} onChange={e=>setForm({...form,day_of_week:Number(e.target.value)})} className={inputClass}>{DAYS.map((d,i)=><option key={i} value={i}>{d}</option>)}</select></div>
               <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Jam *</label><input type="time" value={form.start_time} onChange={e=>setForm({...form,start_time:e.target.value})} className={inputClass} required /></div>
               <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Durasi (menit)</label><input type="number" value={form.duration_minutes} onChange={e=>setForm({...form,duration_minutes:Number(e.target.value)})} className={inputClass} min={15} /></div>

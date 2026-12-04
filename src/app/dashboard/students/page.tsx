@@ -8,8 +8,15 @@ import { useFeedback } from "@/components/UiFeedback";
 import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscription";
 import { WHATSAPP_URL } from "@/lib/constants";
 import { formatRupiah } from "@/lib/format";
-import { planFeeLabel, type PricingPlan } from "@/lib/pricing";
-type Student = { id: string; name: string; grade: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; family_id?: string | null; start_date?: string | null; status: string; created_at: string | null; };
+import { type PricingPlan } from "@/lib/pricing";
+import {
+  LEVELS, LEVEL_LABEL, classLevelsFor, formatJenjang, normalizeClassLevel,
+  summarizeFeeLabel, validateStudentAcademic, validateStudentSubjects, type StudentSubjectInput,
+} from "@/lib/students";
+type Student = { id: string; name: string; grade: string | null; education_level: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; family_id?: string | null; start_date?: string | null; status: string; created_at: string | null; };
+type Enrollment = { id?: string; subject: string; pricing_plan_id: string | null; fee_type: string; fee_amount: number; status?: string };
+type SubjectRow = { subject: string; pricing_plan_id: string; fee_type: string; fee_amount: number };
+const emptySubject = (fee = 0): SubjectRow => ({ subject: "", pricing_plan_id: "", fee_type: "MONTHLY", fee_amount: fee });
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
@@ -32,7 +39,9 @@ export default function StudentsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formData, setFormData] = useState({ name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "", fee_amount: 0, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0, family_id: "", start_date: "" });
+  const [formData, setFormData] = useState({ name: "", education_level: "", grade: "", parent_name: "", parent_email: "", phone: "", discount_amount: 0, family_id: "", start_date: "" });
+  const [subjects, setSubjects] = useState<SubjectRow[]>([emptySubject()]);
+  const [subjectsByStudent, setSubjectsByStudent] = useState<Record<string, Enrollment[]>>({});
   const [familyOptions, setFamilyOptions] = useState<{ id: string; name: string; family_id: string | null }[]>([]);
   const [plans, setPlans] = useState<PricingPlan[]>([]);
   const [planUsage, setPlanUsage] = useState<Record<string, number>>({});
@@ -57,8 +66,27 @@ export default function StudentsPage() {
       const to = from + PAGE_SIZE - 1;
       const { data, count, error } = await query.order('name').range(from, to) as { data: Student[] | null; count: number | null; error: { message: string } | null };
       if (error) throw error;
-      setStudents((data as Student[]) ?? []);
+      const rows = (data as Student[]) ?? [];
+      setStudents(rows);
       setTotalCount(count ?? 0);
+
+      // Mapel per siswa untuk kolom tabel + form edit. Tabel student_subjects baru
+      // ada setelah migrasi 015 — kalau belum, pakai mapel lama di students.subject.
+      const byStudent: Record<string, Enrollment[]> = {};
+      if (rows.length) {
+        const pageIds = rows.map((s) => s.id);
+        const { data: enrollmentRows, error: enrollmentError } = await supabase
+          .from('student_subjects')
+          .select('id, student_id, subject, pricing_plan_id, fee_type, fee_amount')
+          .in('student_id', pageIds)
+          .eq('status', 'ACTIVE') as { data: (Enrollment & { student_id: string })[] | null; error: { message: string } | null };
+        if (!enrollmentError && enrollmentRows) {
+          for (const row of enrollmentRows) (byStudent[row.student_id] ??= []).push(row);
+        } else {
+          for (const s of rows) byStudent[s.id] = [{ subject: s.subject, pricing_plan_id: s.pricing_plan_id ?? null, fee_type: s.fee_type ?? "MONTHLY", fee_amount: Number(s.fee_amount) || 0 }];
+        }
+      }
+      setSubjectsByStudent(byStudent);
 
       // Katalog tarif: kalau tabel belum ada (migrasi 010 belum jalan), form tetap
       // memakai input nominal manual — jadi tidak error.
@@ -72,15 +100,27 @@ export default function StudentsPage() {
       setPlans(planError ? [] : (planRows ?? []));
 
       // Jumlah siswa aktif per tarif — untuk pratinjau nominal patungan di form.
-      const { data: usageRows } = await supabase
-        .from('students')
+      const usageCount: Record<string, number> = {};
+      const { data: usageSubjectRows, error: usageSubjectError } = await supabase
+        .from('student_subjects')
         .select('pricing_plan_id')
         .eq('tenant_id', profile.tenant_id)
-        .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null };
-      const usageCount: Record<string, number> = {};
-      for (const row of usageRows ?? []) {
-        if (!row.pricing_plan_id) continue;
-        usageCount[row.pricing_plan_id] = (usageCount[row.pricing_plan_id] ?? 0) + 1;
+        .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null; error: { message: string } | null };
+      if (!usageSubjectError && usageSubjectRows) {
+        for (const row of usageSubjectRows) {
+          if (!row.pricing_plan_id) continue;
+          usageCount[row.pricing_plan_id] = (usageCount[row.pricing_plan_id] ?? 0) + 1;
+        }
+      } else {
+        const { data: usageRows } = await supabase
+          .from('students')
+          .select('pricing_plan_id')
+          .eq('tenant_id', profile.tenant_id)
+          .eq('status', 'ACTIVE') as { data: { pricing_plan_id: string | null }[] | null };
+        for (const row of usageRows ?? []) {
+          if (!row.pricing_plan_id) continue;
+          usageCount[row.pricing_plan_id] = (usageCount[row.pricing_plan_id] ?? 0) + 1;
+        }
       }
       setPlanUsage(usageCount);
 
@@ -105,48 +145,68 @@ export default function StudentsPage() {
       setQuota(getQuotaInfo(count ?? 0, sub.quotaLimit));
     })();
   }, [tenantId, quotaTick]);
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: name === "fee_amount" || name === "discount_amount" ? Number(value) : value }));
+    setFormData(prev => ({ ...prev, [name]: name === "discount_amount" ? Number(value) : value }));
   };
-  const selectedPlan = plans.find(p => p.id === formData.pricing_plan_id) || null;
-  const selectedPlanMembers = selectedPlan
-    ? (planUsage[selectedPlan.id] ?? 0) + (editingId ? 0 : 1)
-    : 0;
-  const isSplitPlan = Boolean(selectedPlan && selectedPlan.group_billing === "SPLIT_EQUAL" && selectedPlan.applies_to !== "INDIVIDUAL");
-  const handlePlanChange = (planId: string) => {
+  const handleLevelChange = (level: string) => {
+    setFormData(prev => ({ ...prev, education_level: level, grade: "" }));
+  };
+  const gradeOptions = classLevelsFor(formData.education_level);
+  const planMembers = (plan: PricingPlan) => (planUsage[plan.id] ?? 0) + (editingId ? 0 : 1);
+  const planShare = (plan: PricingPlan) => plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL"
+    ? Math.ceil(Number(plan.amount) / Math.max(planMembers(plan), 1))
+    : Number(plan.amount);
+  const updateSubject = (index: number, patch: Partial<SubjectRow>) => {
+    setSubjects(prev => prev.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  };
+  const handleSubjectPlanChange = (index: number, planId: string) => {
     const plan = plans.find(p => p.id === planId) || null;
-    const members = plan ? (planUsage[plan.id] ?? 0) + (editingId ? 0 : 1) : 0;
-    const share = plan && plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL"
-      ? Math.ceil(Number(plan.amount) / Math.max(members, 1))
-      : plan ? Number(plan.amount) : undefined;
-
-    setFormData(prev => ({
-      ...prev,
+    updateSubject(index, {
       pricing_plan_id: planId,
       // Nominal & jenis disalin dari tarif; guru tetap bisa mengubah nominalnya (diskon/khusus).
-      fee_amount: share ?? prev.fee_amount,
-      fee_type: plan ? plan.billing_type : prev.fee_type,
-    }));
+      fee_amount: plan ? planShare(plan) : subjects[index]?.fee_amount ?? 0,
+      fee_type: plan ? plan.billing_type : "MONTHLY",
+    });
   };
+  const addSubject = () => setSubjects(prev => [...prev, emptySubject()]);
+  const removeSubject = (index: number) => setSubjects(prev => (prev.length > 1 ? prev.filter((_, i) => i !== index) : prev));
   const resetForm = () => {
     setFormData({
-      name: "", grade: "", subject: "", parent_name: "", parent_email: "", phone: "",
-      fee_amount: defaultFee, pricing_plan_id: "", fee_type: "MONTHLY", discount_amount: 0, family_id: "", start_date: "",
+      name: "", education_level: "", grade: "", parent_name: "", parent_email: "", phone: "",
+      discount_amount: 0, family_id: "", start_date: "",
     });
+    setSubjects([emptySubject(defaultFee)]);
     setEditingId(null);
   };
   const openAdd = () => { resetForm(); setIsModalOpen(true); };
   const openEdit = (s: Student) => {
     setEditingId(s.id);
-    setFormData({ name: s.name, grade: s.grade ?? "", subject: s.subject, parent_name: s.parent_name, parent_email: s.parent_email, phone: s.phone ?? s.parent_phone ?? "", fee_amount: Number(s.fee_amount), pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", discount_amount: Number(s.discount_amount) || 0, family_id: s.family_id ?? "", start_date: s.start_date ?? "" });
+    setFormData({
+      name: s.name,
+      education_level: s.education_level ?? "",
+      grade: normalizeClassLevel(s.education_level, s.grade) ?? "",
+      parent_name: s.parent_name,
+      parent_email: s.parent_email,
+      phone: s.phone ?? s.parent_phone ?? "",
+      discount_amount: Number(s.discount_amount) || 0,
+      family_id: s.family_id ?? "",
+      start_date: s.start_date ?? "",
+    });
+    const existing = subjectsByStudent[s.id];
+    setSubjects(existing?.length
+      ? existing.map((row) => ({ subject: row.subject, pricing_plan_id: row.pricing_plan_id ?? "", fee_type: row.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", fee_amount: Number(row.fee_amount) || 0 }))
+      : [{ subject: s.subject, pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", fee_amount: Number(s.fee_amount) || 0 }]);
     setIsModalOpen(true);
   };
   const validate = () => {
-    if (!formData.name.trim() || !formData.subject.trim() || !formData.parent_name.trim()) return "Nama, mapel, dan nama wali wajib diisi.";
+    if (!formData.name.trim() || !formData.parent_name.trim()) return "Nama dan nama wali wajib diisi.";
+    const academicError = validateStudentAcademic({ education_level: formData.education_level || null, grade: formData.grade || null });
+    if (academicError) return academicError;
+    const subjectError = validateStudentSubjects(subjects as StudentSubjectInput[]);
+    if (subjectError) return subjectError;
     if (!isEmail(formData.parent_email)) return "Email wali tidak valid.";
     if (!isPhone(formData.phone)) return "No HP harus format 08... (8-15 digit).";
-    if (Number(formData.fee_amount) < 0) return "Tarif tidak boleh negatif.";
     if (Number(formData.discount_amount) < 0) return "Potongan tidak boleh negatif.";
     return null;
   };
@@ -161,33 +221,29 @@ export default function StudentsPage() {
     }
     setIsSubmitting(true);
     try {
-      if (editingId) {
-        const baseUpdate = { name: formData.name, grade: formData.grade || null, subject: formData.subject, parent_name: formData.parent_name, parent_email: formData.parent_email.trim().toLowerCase(), phone: formData.phone || null, parent_phone: formData.phone || null, fee_amount: Number(formData.fee_amount), fee_type: formData.fee_type, family_id: formData.family_id || null, start_date: formData.start_date || null };
-        const optional = { pricing_plan_id: formData.pricing_plan_id || null, discount_amount: Number(formData.discount_amount) || 0 };
-        const { error } = await supabase.from('students').update({ ...baseUpdate, ...optional } as never).eq('id', editingId);
-        if (error) {
-          // Kolom pricing_plan_id / discount_amount baru ada setelah migrasi 010 & 011.
-          if (!error.message.includes("pricing_plan_id") && !error.message.includes("discount_amount")) throw error;
-          const retry = await supabase.from('students').update(baseUpdate as never).eq('id', editingId);
-          if (retry.error) throw retry.error;
-        }
-      } else {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
-        const res = await fetch("/api/students", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            ...formData,
-            tenant_id: undefined,
-          }),
-        });
-        const result = await res.json();
-        if (!res.ok || !result.success) throw new Error(result.message || "Gagal menyimpan siswa.");
-      }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Sesi login tidak ditemukan.");
+      const res = await fetch("/api/students", {
+        method: editingId ? "PUT" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          ...(editingId ? { id: editingId } : {}),
+          ...formData,
+          grade: formData.grade || null,
+          education_level: formData.education_level || null,
+          subjects: subjects.map((row) => ({
+            subject: row.subject.trim(),
+            pricing_plan_id: row.pricing_plan_id || null,
+            fee_type: row.fee_type,
+            fee_amount: Number(row.fee_amount) || 0,
+          })),
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.message || "Gagal menyimpan siswa.");
       setIsModalOpen(false); resetForm(); fetchData(); setQuotaTick(t => t + 1);
       toast("Data siswa disimpan.", "success");
     } catch (error: unknown) { logger.error("save student", error); toast("Gagal menyimpan: " + (error as Error).message, "error"); } finally { setIsSubmitting(false); }
@@ -246,12 +302,12 @@ export default function StudentsPage() {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[900px]">
-            <thead><tr className="border-b border-slate-100 bg-white">{["Nama Siswa","Kelas / Mapel","Nama Wali","No. HP / WA","Tarif","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase tracking-wider text-slate-400 ${i===6?'text-right':''}`}>{h}</th>)}</tr></thead>
+            <thead><tr className="border-b border-slate-100 bg-white">{["Nama Siswa","Jenjang / Kelas","Mapel","Nama Wali","No. HP / WA","Tarif","Status",""].map((h,i)=><th key={h} className={`px-6 py-4 text-[11px] font-bold uppercase tracking-wider text-slate-400 ${i===7?'text-right':''}`}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-slate-100/80">
-              {loading ? Array.from({length:4}).map((_,i)=><tr key={i}>{Array.from({length:7}).map((_,j)=><td key={j} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td>)}</tr>)
+              {loading ? Array.from({length:4}).map((_,i)=><tr key={i}>{Array.from({length:8}).map((_,j)=><td key={j} className="px-6 py-4"><div className="h-5 bg-slate-100 rounded animate-pulse" /></td>)}</tr>)
               : students.length===0 ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <div className="flex flex-col items-center justify-center py-20 text-center px-4">
                       <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-3 border border-slate-100">
                         <i className="ti ti-users-group text-3xl text-slate-300" />
@@ -283,19 +339,45 @@ export default function StudentsPage() {
                   </td>
                 </tr>
               )
-              : students.map(s=>(
+              : students.map(s=>{
+                const enrollments = subjectsByStudent[s.id]?.length
+                  ? subjectsByStudent[s.id]
+                  : [{ subject: s.subject, pricing_plan_id: s.pricing_plan_id ?? null, fee_type: s.fee_type ?? "MONTHLY", fee_amount: Number(s.fee_amount) || 0 }];
+                const fee = summarizeFeeLabel(enrollments);
+                return (
                 <tr key={s.id} className="hover:bg-slate-50/80 transition-colors group">
                   <td className="px-6 py-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center text-brand-700 font-bold text-sm shadow-inner shrink-0">{s.name.charAt(0).toUpperCase()}</div><span className="text-sm font-bold text-slate-800">{s.name}</span></div></td>
-                  <td className="px-6 py-4"><div className="flex flex-col"><span className="text-sm font-semibold text-slate-700">{s.subject}</span><span className="text-[12px] font-medium text-slate-500">{s.grade ?? "-"}</span></div></td>
+                  <td className="px-6 py-4">
+                    <div className="flex flex-col">
+                      <span className={`text-sm font-semibold ${s.education_level ? "text-slate-700" : "text-slate-400"}`}>{formatJenjang(s.education_level, s.grade)}</span>
+                      {!s.education_level && <span className="text-[11px] font-medium text-warning-600">Lengkapi jenjang</span>}
+                    </div>
+                  </td>
+                  <td className="px-6 py-4">
+                    <div className="flex flex-wrap gap-1 max-w-[220px]">
+                      {enrollments.slice(0, 2).map((row) => (
+                        <span key={row.subject} className="text-[11px] font-semibold px-2 py-1 rounded-full bg-brand-50 text-brand-700 border border-brand-100">{row.subject}</span>
+                      ))}
+                      {enrollments.length > 2 && <span className="text-[11px] font-semibold px-2 py-1 rounded-full bg-slate-100 text-slate-600">+{enrollments.length - 2}</span>}
+                    </div>
+                  </td>
                   <td className="px-6 py-4 text-sm font-medium text-slate-600">{s.parent_name}</td>
                   <td className="px-6 py-4 text-sm font-medium text-slate-600">{s.phone || s.parent_phone || '-'}</td>
                   <td className="px-6 py-4">
                     <div className="flex flex-col">
-                      <span className="text-sm font-semibold text-slate-800">{formatRupiah(Number(s.fee_amount))}</span>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        {s.fee_type === "PER_SESSION" ? "per sesi" : "per bulan"}
-                        {!s.pricing_plan_id && " · manual"}
-                      </span>
+                      {fee.monthlyTotal > 0 ? (
+                        <>
+                          <span className="text-sm font-semibold text-slate-800">{formatRupiah(fee.monthlyTotal)} <span className="text-[11px] font-medium text-slate-500">/bulan</span></span>
+                          {fee.perSessionCount > 0 && <span className="text-[11px] font-medium text-slate-500">+ {fee.perSessionCount} mapel per sesi</span>}
+                        </>
+                      ) : fee.perSessionCount > 0 ? (
+                        <>
+                          <span className="text-sm font-semibold text-slate-800">{formatRupiah(Number(s.fee_amount))} <span className="text-[11px] font-medium text-slate-500">/sesi</span></span>
+                          <span className="text-[11px] font-medium text-slate-500">{fee.perSessionCount} mapel</span>
+                        </>
+                      ) : (
+                        <span className="text-sm font-medium text-slate-400">Belum diisi</span>
+                      )}
                       {Number(s.discount_amount) > 0 && (
                         <span className="text-[11px] font-semibold text-success-600">− {formatRupiah(Number(s.discount_amount))} potongan</span>
                       )}
@@ -304,7 +386,8 @@ export default function StudentsPage() {
                   <td className="px-6 py-4"><button onClick={()=>toggleStatus(s)} title="Toggle status" className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${s.status==='ACTIVE'?'bg-success-50 text-success-700':'bg-slate-100 text-slate-600'}`}>{s.status==='ACTIVE'&&<span className="w-1.5 h-1.5 rounded-full bg-success-500 shrink-0" />}{s.status==='ACTIVE'?'Aktif':'Tidak Aktif'}</button></td>
                   <td className="px-6 py-4"><div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity"><button onClick={()=>openEdit(s)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-brand-600 hover:border-brand-300 shadow-sm"><i className="ti ti-pencil text-base" /></button><button onClick={()=>handleDelete(s.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50 shadow-sm"><i className="ti ti-trash text-base" /></button></div></td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -324,39 +407,89 @@ export default function StudentsPage() {
             <form onSubmit={handleSubmit} className="flex flex-col min-h-0">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-6 overflow-y-auto">
                 <FormField label="Nama Lengkap Siswa" required><input type="text" name="name" value={formData.name} onChange={handleInputChange} required className={inputClass} placeholder="Kevin Wijaya" /></FormField>
-                <FormField label="Mata Pelajaran" required><input type="text" name="subject" value={formData.subject} onChange={handleInputChange} required className={inputClass} /></FormField>
-                <FormField label="Kelas / Jenjang"><input type="text" name="grade" value={formData.grade} onChange={handleInputChange} className={inputClass} placeholder="SMA Kelas 10" /></FormField>
+                <FormField label="Jenjang" required>
+                  <select name="education_level" value={formData.education_level} onChange={(e) => handleLevelChange(e.target.value)} required className={inputClass}>
+                    <option value="">— Pilih jenjang —</option>
+                    {LEVELS.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
+                  </select>
+                </FormField>
+                <FormField label="Kelas">
+                  <select
+                    name="grade"
+                    value={formData.grade}
+                    onChange={handleInputChange}
+                    disabled={gradeOptions.length === 0}
+                    className={`${inputClass} ${gradeOptions.length === 0 ? "opacity-60 cursor-not-allowed" : ""}`}
+                  >
+                    <option value="">
+                      {gradeOptions.length > 0
+                        ? "— Pilih kelas —"
+                        : formData.education_level
+                          ? `${LEVEL_LABEL[formData.education_level as keyof typeof LEVEL_LABEL] ?? formData.education_level} tidak memakai kelas`
+                          : "Pilih jenjang dulu"}
+                    </option>
+                    {gradeOptions.map((grade) => <option key={grade} value={grade}>Kelas {grade}</option>)}
+                  </select>
+                  {(formData.education_level === "TK" || formData.education_level === "UMUM") && (
+                    <p className="text-[11px] text-slate-500">{formData.education_level === "TK" ? "TK tidak memakai kelas." : "Kursus umum tanpa kelas."}</p>
+                  )}
+                </FormField>
                 <div className="md:col-span-2">
-                  <FormField label={plans.length > 0 ? "Pilih Tarif (opsional)" : "Belum ada katalog tarif"}>
-                    {plans.length > 0 ? (
-                      <select value={formData.pricing_plan_id} onChange={(e) => handlePlanChange(e.target.value)} className={inputClass}>
-                        <option value="">— Tarif manual / belum ditentukan —</option>
-                        {plans.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} · {formatRupiah(Number(p.amount))} / {p.billing_type === "MONTHLY" ? "bulan" : "sesi"}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <Link href="/dashboard/pricing" className="flex items-center gap-2 text-sm font-semibold text-brand-600 hover:text-brand-700">
-                        <i className="ti ti-tag text-base" /> Buat tarif dulu agar tidak mengetik nominal berulang
-                      </Link>
-                    )}
-                  </FormField>
-                  {selectedPlan && (
-                    <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
-                      <i className={`ti ${selectedPlan.billing_type === "MONTHLY" ? "ti-calendar-month" : "ti-repeat"}`} />
-                      {isSplitPlan
-                        ? `Patungan: ${formatRupiah(Number(selectedPlan.amount))} dibagi ${selectedPlanMembers} anak = ${formatRupiah(Math.ceil(Number(selectedPlan.amount) / Math.max(selectedPlanMembers, 1)))}/anak`
-                        : selectedPlan.billing_type === "MONTHLY"
-                          ? `Ditagih bulanan (flat)${selectedPlan.sessions_included ? ` — setara ${selectedPlan.sessions_included} sesi` : ""}`
-                          : `Ditagih per pertemuan${selectedPlan.sessions_included ? ` — acuan ${selectedPlan.sessions_included} sesi/bulan` : ""}`}
-                    </p>
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-800">Mata Pelajaran &amp; Tarif</h4>
+                      <p className="text-xs text-slate-500">Satu siswa boleh mengambil beberapa mapel privat. Tarif per mapel boleh berbeda.</p>
+                    </div>
+                    <button type="button" onClick={addSubject} className="shrink-0 px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 text-xs font-bold text-brand-700 hover:bg-brand-100 flex items-center gap-1">
+                      <i className="ti ti-plus text-sm" />Tambah Mapel
+                    </button>
+                  </div>
+                  <div className="space-y-3">
+                    {subjects.map((row, index) => {
+                      const plan = plans.find((p) => p.id === row.pricing_plan_id) || null;
+                      const split = Boolean(plan && plan.group_billing === "SPLIT_EQUAL" && plan.applies_to !== "INDIVIDUAL");
+                      return (
+                        <div key={index} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 grid grid-cols-1 md:grid-cols-[1fr_1fr_130px_36px] gap-2 items-end">
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Mapel</label>
+                            <input value={row.subject} onChange={(e) => updateSubject(index, { subject: e.target.value })} className={inputClass} placeholder="Matematika" />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Tarif</label>
+                            <select value={row.pricing_plan_id} onChange={(e) => handleSubjectPlanChange(index, e.target.value)} className={inputClass}>
+                              <option value="">— Manual —</option>
+                              {plans.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name} · {formatRupiah(Number(p.amount))}/{p.billing_type === "MONTHLY" ? "bln" : "sesi"}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Nominal (Rp)</label>
+                            <input type="number" min={0} value={row.fee_amount} onChange={(e) => updateSubject(index, { fee_amount: Number(e.target.value) })} className={inputClass} />
+                          </div>
+                          <button type="button" onClick={() => removeSubject(index)} disabled={subjects.length === 1} title="Hapus mapel" className="w-9 h-[42px] rounded-lg border border-slate-200 bg-white text-danger-500 flex items-center justify-center hover:bg-danger-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                            <i className="ti ti-trash text-base" />
+                          </button>
+                          {plan && (
+                            <p className="md:col-span-4 flex items-center gap-1.5 text-[11px] text-slate-500">
+                              <i className={`ti ${plan.billing_type === "MONTHLY" ? "ti-calendar-month" : "ti-repeat"}`} />
+                              {split
+                                ? `Patungan: ${formatRupiah(Number(plan.amount))} dibagi ${planMembers(plan)} anak = ${formatRupiah(Math.ceil(Number(plan.amount) / Math.max(planMembers(plan), 1)))}/anak`
+                                : plan.billing_type === "MONTHLY"
+                                  ? `Ditagih bulanan (flat)${plan.sessions_included ? ` — setara ${plan.sessions_included} sesi` : ""}`
+                                  : `Ditagih per pertemuan${plan.sessions_included ? ` — acuan ${plan.sessions_included} sesi/bulan` : ""}`}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {plans.length === 0 && (
+                    <Link href="/dashboard/pricing" className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-brand-600 hover:text-brand-700">
+                      <i className="ti ti-tag text-base" /> Buat tarif dulu agar tidak mengetik nominal berulang
+                    </Link>
                   )}
                 </div>
-                <FormField label={planFeeLabel(selectedPlan)}>
-                  <input type="number" name="fee_amount" value={formData.fee_amount} onChange={handleInputChange} min={0} className={inputClass} />
-                </FormField>
                 <div className="md:col-span-2">
                   <FormField label="Keluarga untuk tagihan gabungan"><select aria-label="Keluarga" value={formData.family_id} onChange={e=>setFormData({...formData,family_id:e.target.value})} className={inputClass}><option value="">Tagihan sendiri</option>{familyOptions.filter(f=>!f.family_id || f.family_id===f.id).map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select><p className="text-xs text-slate-500">Pilih siswa acuan yang sama untuk semua saudara, termasuk siswa acuan itu sendiri. Berlaku untuk tagihan bulanan baru.</p></FormField><FormField label="Tanggal Mulai Belajar"><input type="date" name="start_date" value={formData.start_date} onChange={handleInputChange} className={inputClass} /></FormField><FormField label="Potongan per Tagihan (Rp)">
                     <input type="number" name="discount_amount" value={formData.discount_amount} onChange={handleInputChange} min={0} className={inputClass} />

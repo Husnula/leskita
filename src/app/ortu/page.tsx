@@ -3,6 +3,7 @@ import { useState } from "react";
 import { lookupByParentEmail } from "@/app/actions/parent";
 import dayjs from "dayjs";
 import { formatRupiah } from "@/lib/format";
+import { formatJenjang } from "@/lib/students";
 export default function ParentPortal() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
@@ -34,7 +35,7 @@ export default function ParentPortal() {
               <div className="mt-4 grid gap-3">
                 {(result.students as any[]).map((s: any)=>(
                   <div key={s.id} className="flex items-center justify-between p-4 rounded-2xl border border-slate-100 bg-slate-50/50">
-                    <div><div className="font-bold text-slate-800">{s.name}</div><div className="text-xs text-slate-500">{s.subject}{s.grade ? ` · ${s.grade}` : ''} · {s.tenants.workspace_name}</div></div><span className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${s.status==='ACTIVE'?'bg-success-50 text-success-700':'bg-slate-100 text-slate-600'}`}>{s.status}</span>
+                    <div><div className="font-bold text-slate-800">{s.name}</div><div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500"><span className="font-medium">{formatJenjang(s.education_level, s.grade)}</span><span>·</span>{((result.subjectsByStudent?.[s.id] as string[] | undefined) ?? [s.subject]).map((subject: string) => <span key={subject} className="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700">{subject}</span>)}<span>· {s.tenants.workspace_name}</span></div></div><span className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${s.status==='ACTIVE'?'bg-success-50 text-success-700':'bg-slate-100 text-slate-600'}`}>{s.status}</span>
                   </div>
                 ))}
               </div>
