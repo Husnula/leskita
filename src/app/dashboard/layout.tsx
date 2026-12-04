@@ -7,6 +7,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { WHATSAPP_URL } from "@/lib/constants";
 import { getSubscriptionInfo, getQuotaInfo, formatSubscriptionDate, formatDaysLeft, type SubscriptionInfo } from "@/lib/subscription";
 import dayjs from "dayjs";
+import { getReadNotificationKeys, saveReadNotifications } from "@/lib/notifications";
 type NotifItem = { id: string; title: string; desc: string; time: string; read?: boolean };
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
@@ -19,6 +20,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [notifs, setNotifs] = useState<NotifItem[]>([]);
   const [notifCount, setNotifCount] = useState(0);
   const [notifTenantId, setNotifTenantId] = useState<string | null>(null);
+  const [notifError, setNotifError] = useState("");
   const [cmdOpen, setCmdOpen] = useState(false);
   const [dynamicCmdItems, setDynamicCmdItems] = useState<{ label: string; href: string; keywords?: string }[]>([]);
   const router = useRouter();
@@ -61,7 +63,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
     items.sort((a,b)=> new Date(b.time).getTime() - new Date(a.time).getTime());
     let readKeys: string[] = [];
-    try { readKeys = JSON.parse(localStorage.getItem('leskita:notifs:' + userId + ':' + tenantId) || '[]'); } catch { /* Storage may be unavailable. */ }
+    try { readKeys = getReadNotificationKeys(localStorage, 'leskita:notifs:' + userId + ':' + tenantId); } catch { /* Report storage failures when marking as read. */ }
     const unread = items.filter(n => !readKeys.includes(n.id + ':' + n.title + ':' + n.desc));
     setNotifTenantId(tenantId);
     setNotifs(unread);
@@ -110,13 +112,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => { if (channel) supabase.removeChannel(channel); };
   }, [user, role, fetchNotifs]);
   const markNotifsRead = () => {
-    if (!user || !notifTenantId) return;
+    setNotifError("");
+    if (!user || !notifTenantId) {
+      setNotifError('Notifikasi belum siap. Coba lagi sebentar.');
+      return;
+    }
     try {
       const key = 'leskita:notifs:' + user.id + ':' + notifTenantId;
-      const previous: string[] = JSON.parse(localStorage.getItem(key) || '[]');
-      localStorage.setItem(key, JSON.stringify([...new Set([...previous, ...notifs.map(n => n.id + ':' + n.title + ':' + n.desc)])]));
+      saveReadNotifications(localStorage, key, notifs.map(n => n.id + ':' + n.title + ':' + n.desc));
       setNotifs([]); setNotifCount(0); setNotifOpen(false);
-    } catch { /* Keep unread notifications when persistence fails. */ }
+    } catch {
+      setNotifError('Status dibaca gagal disimpan. Periksa izin penyimpanan situs di browser, lalu coba lagi.');
+    }
   };
   const handleLogout = async () => { await supabase.auth.signOut(); router.push("/login"); };
   useEffect(() => {
@@ -259,6 +266,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {notifOpen && (
                 <div className="fixed inset-x-4 top-[72px] md:absolute md:inset-x-auto md:right-0 md:top-12 md:w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
                   <div className="px-4 py-3 border-b border-slate-100 flex justify-between items-center bg-slate-50/50"><span className="text-sm font-bold text-slate-800">Notifikasi</span><button onClick={markNotifsRead} className="text-xs font-bold text-brand-600">Tandai dibaca</button></div>
+                  {notifError && <p role="alert" className="px-4 py-2 text-xs text-danger-600">{notifError}</p>}
                   <div className="max-h-80 overflow-y-auto">
                     {notifs.length===0 ? <p className="text-sm text-slate-500 text-center py-10">Tidak ada notifikasi.</p> : notifs.map(n=>(
                       <div key={n.id} className="px-4 py-3 border-b border-slate-100 last:border-0 hover:bg-slate-50">
