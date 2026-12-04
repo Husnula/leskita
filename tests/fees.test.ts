@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildMonthlyDrafts, splitShare, type PlanRow, type StudentRow } from "../src/lib/fees";
+import { buildMonthlyDrafts, buildPerSessionDraftsBySubject, mergePerSessionIntoMonthly, splitShare, type PlanRow, type StudentRow } from "../src/lib/fees";
 
 const plan = (over: Partial<PlanRow>): PlanRow => ({
   id: "p1",
@@ -134,5 +134,78 @@ describe("buildMonthlyDrafts", () => {
     expect(drafts.every((d) => d.amount === 300000)).toBe(true);
     expect(skipped.perSession).toHaveLength(1);
     expect(skipped.noFee).toHaveLength(1);
+  });
+});
+
+describe("buildPerSessionDraftsBySubject", () => {
+  const enrollments = new Map([
+    ["s1", [
+      { subject: "Matematika", fee_type: "MONTHLY", fee_amount: 300000 },
+      { subject: "Fisika", fee_type: "PER_SESSION", fee_amount: 90000 },
+    ]],
+  ]);
+
+  it("hanya menagih mapel per sesi dari absensi", () => {
+    const { drafts } = buildPerSessionDraftsBySubject(
+      [student({ id: "s1", fee_type: "MONTHLY", fee_amount: 300000 })],
+      enrollments,
+      [
+        { id: "a1", student_id: "s1", subject: "Matematika" },
+        { id: "a2", student_id: "s1", subject: "Fisika" },
+        { id: "a3", student_id: "s1", subject: "Fisika" },
+      ]
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].quantity).toBe(2);
+    expect(drafts[0].gross).toBe(180000);
+    expect(drafts[0].attendance_ids).toEqual(["a2", "a3"]);
+    expect(drafts[0].description).toContain("Fisika 2×");
+  });
+
+  it("mapel tak terdaftar memakai snapshot siswa", () => {
+    const { drafts } = buildPerSessionDraftsBySubject(
+      [student({ id: "s1", fee_type: "PER_SESSION", fee_amount: 75000 })],
+      new Map(),
+      [{ id: "a1", student_id: "s1", subject: "Kimia" }]
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].amount).toBe(75000);
+  });
+
+  it("mapel bulanan saja tidak menghasilkan tagihan per sesi", () => {
+    const { drafts } = buildPerSessionDraftsBySubject(
+      [student({ id: "s1", fee_type: "MONTHLY", fee_amount: 300000 })],
+      enrollments,
+      [{ id: "a1", student_id: "s1", subject: "Matematika" }]
+    );
+    expect(drafts).toHaveLength(0);
+  });
+});
+
+describe("mergePerSessionIntoMonthly", () => {
+  it("menggabungkan sesi ke tagihan bulanan jadi satu invoice", () => {
+    const monthly = [{ student_id: "s1", student_name: "A", amount: 300000, description: "Les Bulanan" }];
+    const remaining = mergePerSessionIntoMonthly(monthly, [
+      {
+        student_id: "s1",
+        student_name: "A",
+        amount: 180000,
+        gross: 180000,
+        description: "Les per sesi",
+        quantity: 2,
+        unit_amount: 90000,
+        attendance_ids: ["a2", "a3"],
+      },
+    ]);
+    expect(monthly[0].amount).toBe(480000);
+    expect(monthly[0].description).toContain("2 sesi");
+    expect(remaining).toHaveLength(0);
+  });
+
+  it("siswa tanpa tagihan bulanan tetap dapat tagihan sesi sendiri", () => {
+    const remaining = mergePerSessionIntoMonthly([], [
+      { student_id: "s2", student_name: "B", amount: 90000, description: "Les per sesi", quantity: 1, unit_amount: 90000 },
+    ]);
+    expect(remaining).toHaveLength(1);
   });
 });

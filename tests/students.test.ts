@@ -4,6 +4,7 @@ import {
   formatJenjang,
   normalizeClassLevel,
   primarySubject,
+  subjectUnitPrice,
   summarizeFeeLabel,
   summarizeStudentFees,
   validateStudentAcademic,
@@ -117,5 +118,32 @@ describe("summarizeFeeLabel", () => {
       { subject: "Matematika", fee_type: "MONTHLY", fee_amount: 300000 },
       { subject: "Fisika", fee_type: "PER_SESSION", fee_amount: 90000 },
     ])).toEqual({ monthlyTotal: 300000, perSessionCount: 1 });
+  });
+});
+
+describe("subjectUnitPrice", () => {
+  const enrollments = [
+    { subject: "Matematika", fee_type: "MONTHLY", fee_amount: 300000 },
+    { subject: "Fisika", fee_type: "PER_SESSION", fee_amount: 90000 },
+  ];
+
+  it("memakai tarif mapel per sesi yang cocok", () => {
+    expect(subjectUnitPrice(enrollments, "fisika")).toEqual({ isPerSession: true, unitAmount: 90000 });
+  });
+
+  it("mapel bulanan tidak dihitung per sesi", () => {
+    expect(subjectUnitPrice(enrollments, "Matematika")).toEqual({ isPerSession: false, unitAmount: 0 });
+  });
+
+  it("mapel tak terdaftar memakai snapshot siswa", () => {
+    expect(subjectUnitPrice([], "Kimia", { fee_type: "PER_SESSION", fee_amount: 75000 }))
+      .toEqual({ isPerSession: true, unitAmount: 75000 });
+    expect(subjectUnitPrice([], "Kimia", { fee_type: "MONTHLY", fee_amount: 300000 }))
+      .toEqual({ isPerSession: false, unitAmount: 0 });
+  });
+
+  it("tarif 0 tidak menghasilkan tagihan", () => {
+    expect(subjectUnitPrice([{ subject: "Fisika", fee_type: "PER_SESSION", fee_amount: 0 }], "Fisika"))
+      .toEqual({ isPerSession: false, unitAmount: 0 });
   });
 });

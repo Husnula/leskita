@@ -136,6 +136,33 @@ export function summarizeStudentFees(subjects: StudentSubjectInput[] | undefined
   };
 }
 
+export type SubjectFeeRow = {
+  subject?: string | null;
+  fee_type?: string | null;
+  fee_amount?: number | null;
+};
+
+/**
+ * Tarif satu pertemuan untuk mapel tertentu (Fase F).
+ * Mapel bulanan menghasilkan 0 — hanya mapel PER_SESSION yang ditagih dari absensi.
+ * Bila mapel tidak terdaftar (data lama), pakai snapshot siswa sebagai cadangan.
+ */
+export function subjectUnitPrice(
+  enrollments: SubjectFeeRow[] | undefined | null,
+  subject: string | null | undefined,
+  fallback?: { fee_type?: string | null; fee_amount?: number | null }
+): { isPerSession: boolean; unitAmount: number } {
+  const key = normalizedSubject(String(subject ?? "")).toLowerCase();
+  const row = (enrollments ?? []).find(
+    (item) => normalizedSubject(String(item.subject ?? "")).toLowerCase() === key
+  );
+  const feeType = row ? row.fee_type : fallback?.fee_type;
+  const amount = Number(row ? row.fee_amount : fallback?.fee_amount) || 0;
+  if (feeType !== "PER_SESSION") return { isPerSession: false, unitAmount: 0 };
+  const unitAmount = Math.max(Math.round(amount), 0);
+  return { isPerSession: unitAmount > 0, unitAmount };
+}
+
 /** Label ringkas tarif untuk tabel siswa. */
 export function summarizeFeeLabel(subjects: StudentSubjectInput[] | undefined | null) {
   const rows = (subjects ?? []).filter((row) => normalizedSubject(String(row.subject ?? "")).length > 0);

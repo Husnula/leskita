@@ -23,6 +23,7 @@ export default function SchedulePage() {
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [currentDate, setCurrentDate] = useState(dayjs());
   const [selectedDate, setSelectedDate] = useState(dayjs());
+  const [view, setView] = useState<"day" | "week">("day");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -63,12 +64,14 @@ export default function SchedulePage() {
   const fetchSessions = useCallback(async () => {
     if (!tenantId) return;
     setLoading(true);
-    const startOfDay = selectedDate.startOf('day').toISOString();
-    const endOfDay = selectedDate.endOf('day').toISOString();
-    const { data } = await supabase.from('sessions').select('*, students(name), classes(name)').eq('tenant_id', tenantId).gte('start_at', startOfDay).lte('start_at', endOfDay).order('start_at') as { data: SessionRow[] | null };
+    // Pekan dimulai Senin, sama dengan tampilan jadwal rutin.
+    const monday = selectedDate.subtract((selectedDate.day() + 6) % 7, "day").startOf("day");
+    const start = view === "week" ? monday.toISOString() : selectedDate.startOf("day").toISOString();
+    const end = view === "week" ? monday.add(7, "day").toISOString() : selectedDate.endOf("day").toISOString();
+    const { data } = await supabase.from('sessions').select('*, students(name), classes(name)').eq('tenant_id', tenantId).gte('start_at', start).lt('start_at', end).order('start_at') as { data: SessionRow[] | null };
     setSessions(data ?? []);
     setLoading(false);
-  }, [tenantId, selectedDate]);
+  }, [tenantId, selectedDate, view]);
   useEffect(() => { fetchSessions(); }, [fetchSessions]);
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -84,6 +87,7 @@ export default function SchedulePage() {
   const hasOverlap = (newStart: Date, newEnd: Date) => {
     return sessions.some(s => {
       if (editingId && s.id === editingId) return false;
+      if (!dayjs(s.start_at).isSame(dayjs(newStart), 'day')) return false;
       const sStart = new Date(s.start_at);
       const sEnd = new Date(sStart.getTime() + s.duration_minutes * 60000);
       return newStart < sEnd && newEnd > sStart;
@@ -93,6 +97,8 @@ export default function SchedulePage() {
   const openEdit = (s: SessionRow) => {
     setEditingId(s.id);
     const d = dayjs(s.start_at);
+    // Supaya tanggal simpan tetap benar walau sesi dibuka dari tampilan pekan.
+    setSelectedDate(d);
     setFormData({ student_id: s.student_id ?? "", class_id: s.class_id ?? "", subject: s.subject, start_time: d.format('HH:mm'), duration_minutes: s.duration_minutes, location: s.location ?? "" });
     setIsModalOpen(true);
   };
@@ -144,11 +150,12 @@ export default function SchedulePage() {
   const formSubjectOptions = formData.subject && !studentSubjectOptions.some((s) => s.toLowerCase() === formData.subject.toLowerCase())
     ? [formData.subject, ...studentSubjectOptions]
     : studentSubjectOptions;
+  const weekStart = selectedDate.subtract((selectedDate.day() + 6) % 7, "day").startOf("day");
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Jadwal Sesi Les</h1><p className="text-sm text-slate-500 mt-1">Atur jadwal pertemuan harian.</p></div>
-        <div className="flex flex-col sm:flex-row gap-2"><Link href="/dashboard/schedule/rules" className="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-repeat" />Jadwal Rutin</Link><button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-calendar-plus text-lg" />Buat Sesi Baru</button></div>
+        <div className="flex flex-col sm:flex-row gap-2"><div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1"><button onClick={()=>setView("day")} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${view==="day"?"bg-white text-slate-800 shadow-sm":"text-slate-500"}`}>Hari</button><button onClick={()=>setView("week")} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${view==="week"?"bg-white text-slate-800 shadow-sm":"text-slate-500"}`}>Pekan</button></div><Link href="/dashboard/schedule/rules" className="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-repeat" />Jadwal Rutin</Link><button onClick={openAdd} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-calendar-plus text-lg" />Buat Sesi Baru</button></div>
       </div>
       <div className="flex flex-col xl:flex-row gap-6">
         <div className="xl:w-80 shrink-0 bg-white rounded-3xl border border-slate-100 shadow-sm h-fit p-6">
@@ -166,8 +173,41 @@ export default function SchedulePage() {
         <div className="flex-1 bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden flex flex-col">
           <div className="px-6 py-5 border-b border-slate-100 bg-slate-50/50 flex items-center gap-3">
             <div className="w-10 h-10 bg-white border border-slate-200 rounded-xl flex flex-col items-center justify-center"><span className="text-[10px] font-bold text-brand-600 uppercase">{selectedDate.format('MMM')}</span><span className="text-sm font-black text-slate-800">{selectedDate.format('DD')}</span></div>
-            <div><h3 className="text-base font-bold text-slate-800">Jadwal Harian</h3><p className="text-xs text-slate-500">{selectedDate.format('dddd, D MMMM YYYY')}</p></div>
+            <div>
+              <h3 className="text-base font-bold text-slate-800">{view === "week" ? "Jadwal Pekan" : "Jadwal Harian"}</h3>
+              <p className="text-xs text-slate-500">{view === "week" ? `${weekStart.format('D MMM')} – ${weekStart.add(6, 'day').format('D MMM YYYY')}` : selectedDate.format('dddd, D MMMM YYYY')}</p>
+            </div>
           </div>
+          {view === "week" ? (
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 flex-1 content-start">
+              {Array.from({ length: 7 }).map((_, i) => {
+                const day = weekStart.add(i, "day");
+                const daySessions = sessions.filter((s) => dayjs(s.start_at).isSame(day, "day"));
+                const isToday = day.isSame(dayjs(), "day");
+                return (
+                  <div key={i} className={`rounded-2xl border p-3 ${isToday ? "border-brand-200 bg-brand-50/40" : "border-slate-100 bg-white"}`}>
+                    <div className="flex items-center justify-between mb-2">
+                      <div>
+                        <div className={`text-xs font-bold ${isToday ? "text-brand-700" : "text-slate-700"}`}>{day.format("dddd")}</div>
+                        <div className="text-[11px] text-slate-500">{day.format("D MMM")}</div>
+                      </div>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{daySessions.length}</span>
+                    </div>
+                    <div className="space-y-2">
+                      {daySessions.length === 0 ? (
+                        <p className="text-[11px] text-slate-400 py-2">Kosong</p>
+                      ) : daySessions.map((s) => (
+                        <button key={s.id} onClick={() => openEdit(s)} className="w-full text-left rounded-xl border border-slate-100 bg-white p-2.5 hover:border-brand-300 hover:shadow-sm transition-all">
+                          <div className="text-[11px] font-bold text-slate-800">{dayjs(s.start_at).format("HH:mm")} · {s.classes?.name ?? s.students?.name ?? "-"}</div>
+                          <div className="text-[11px] text-slate-500 truncate">{s.subject}{s.location ? ` · ${s.location}` : ""}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
           <div className="p-6 flex flex-col gap-4 flex-1">
             {loading ? <div className="flex flex-col items-center justify-center min-h-[300px] gap-3"><i className="ti ti-loader-2 animate-spin text-3xl text-brand-500" /><p className="text-sm text-slate-500">Memuat...</p></div>
             : sessions.length===0 ? <div className="flex flex-col items-center justify-center flex-1 min-h-[300px] text-center"><div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-3 border border-slate-100"><i className="ti ti-calendar-off text-3xl text-slate-300" /></div><h3 className="text-lg font-bold text-slate-700">Hari yang Kosong</h3><p className="text-slate-500 text-sm max-w-[250px]">Tidak ada jadwal untuk hari ini.</p></div>
@@ -190,6 +230,7 @@ export default function SchedulePage() {
               })}
             </div></div>}
           </div>
+          )}
         </div>
       </div>
       {isModalOpen && (

@@ -6,6 +6,7 @@
 // Ditambah: potongan tetap per siswa dan prorate bulan pertama (opsional per guru).
 
 import { formatRupiah } from "./format";
+import { subjectUnitPrice, type SubjectFeeRow } from "./students";
 
 export type StudentRow = {
   id: string;
@@ -42,6 +43,10 @@ export type PerSessionDraft = {
   description: string;
   quantity: number;
   unit_amount: number;
+  /** Nominal sebelum potongan — dipakai saat digabung ke tagihan bulanan. */
+  gross?: number;
+  /** Baris absensi yang ikut ditagih, supaya bisa ditandai fee_id. */
+  attendance_ids?: string[];
 };
 
 /** Bagi total tarif patungan; pembulatan ke atas supaya guru tidak kurang terima. */
@@ -205,4 +210,91 @@ export function buildPerSessionDrafts(
   }
 
   return { drafts, skipped };
+}
+
+export type AttendanceChargeRow = { id: string; student_id: string; subject: string | null };
+
+/**
+ * Tagihan per sesi dari absensi, dihitung PER MAPEL (Fase F).
+ * Mapel bulanan tidak ikut ditagih di sini, jadi satu siswa boleh punya
+ * campuran mapel bulanan + per sesi tanpa dobel tagih.
+ */
+export function buildPerSessionDraftsBySubject(
+  students: StudentRow[],
+  enrollments: Map<string, SubjectFeeRow[]>,
+  rows: AttendanceChargeRow[]
+) {
+  const studentById = new Map(students.map((s) => [s.id, s]));
+  const acc = new Map<
+    string,
+    { quantity: number; gross: number; ids: string[]; subjects: Map<string, number> }
+  >();
+
+  for (const row of rows) {
+    const student = studentById.get(row.student_id);
+    if (!student) continue;
+    const unit = subjectUnitPrice(enrollments.get(student.id), row.subject, student);
+    if (!unit.isPerSession) continue;
+
+    const entry = acc.get(student.id) ?? { quantity: 0, gross: 0, ids: [], subjects: new Map<string, number>() };
+    entry.quantity += 1;
+    entry.gross += unit.unitAmount;
+    entry.ids.push(row.id);
+    const subjectName = (row.subject ?? "").trim() || "Les";
+    entry.subjects.set(subjectName, (entry.subjects.get(subjectName) ?? 0) + 1);
+    acc.set(student.id, entry);
+  }
+
+  const drafts: PerSessionDraft[] = [];
+  const skipped: DraftNote[] = [];
+
+  // Iterasi students supaya urutan hasil stabil.
+  for (const student of students) {
+    const entry = acc.get(student.id);
+    if (!entry || entry.quantity === 0) continue;
+
+    const discount = Number(student.discount_amount) || 0;
+    const amount = applyDiscount(entry.gross, discount);
+    if (entry.gross <= 0) continue;
+
+    const subjectText = Array.from(entry.subjects, ([name, count]) =>
+      count > 1 ? `${name} ${count}×` : name
+    ).join(", ");
+    let description = `Les per sesi — ${entry.quantity} pertemuan (${subjectText})`;
+    if (discount > 0) description += ` · potongan ${formatRupiah(discount)}`;
+
+    drafts.push({
+      student_id: student.id,
+      student_name: student.name,
+      amount,
+      description,
+      quantity: entry.quantity,
+      unit_amount: Math.round(entry.gross / entry.quantity),
+      gross: entry.gross,
+      attendance_ids: entry.ids,
+    });
+
+    if (amount <= 0) skipped.push({ student: student.name, reason: "tertutup potongan" });
+  }
+
+  return { drafts, skipped };
+}
+
+/**
+ * Siswa dengan mapel bulanan + per sesi tetap mendapat SATU tagihan per periode.
+ * Nominal sesi digabung ke draft bulanan; draft sesi yang tersisa berdiri sendiri.
+ */
+export function mergePerSessionIntoMonthly(monthly: MonthlyDraft[], perSession: PerSessionDraft[]) {
+  const remaining: PerSessionDraft[] = [];
+  for (const draft of perSession) {
+    const target = monthly.find((m) => m.student_id === draft.student_id);
+    if (!target) {
+      remaining.push(draft);
+      continue;
+    }
+    const add = draft.gross ?? draft.amount;
+    target.amount += add;
+    target.description += ` + ${draft.quantity} sesi ${formatRupiah(add)}`;
+  }
+  return remaining;
 }

@@ -3,8 +3,8 @@ import { useEffect, useState, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import dayjs from "dayjs";
 import { useFeedback } from "@/components/UiFeedback";
-import { formatRupiah, generateInvoiceNo } from "@/lib/format";
-import { computeDueDate, getMonthIsoBounds, resolvePerSessionUnit } from "@/lib/attendanceBilling";
+import { formatRupiah } from "@/lib/format";
+import { subjectUnitPrice, type SubjectFeeRow } from "@/lib/students";
 
 type SessionRow = {
   id: string;
@@ -17,7 +17,9 @@ type SessionRow = {
   classes: { name: string } | null;
 };
 type AttendanceRow = { id: string; session_id: string; student_id: string; status: string; note: string | null };
-type StudentOpt = { id: string; name: string };
+type StudentOpt = { id: string; name: string; fee_type?: string | null; fee_amount?: number | null };
+
+const STATUS_LABEL: Record<string, string> = { PRESENT: "Hadir", ABSENT_BILLABLE: "Absen (Tagih)", ABSENT_FREE: "Absen (Gratis)" };
 
 export default function AttendancePage() {
   const { toast } = useFeedback();
@@ -27,7 +29,10 @@ export default function AttendancePage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [participants, setParticipants] = useState<StudentOpt[]>([]);
+  const [enrollments, setEnrollments] = useState<Record<string, SubjectFeeRow[]>>({});
   const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [bulkSaving, setBulkSaving] = useState(false);
 
   const fetchTenant = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -64,7 +69,7 @@ export default function AttendancePage() {
   useEffect(() => { fetchSessions(); }, [fetchSessions]);
 
   const fetchAttendance = useCallback(async () => {
-    if (!selected || !tenantId) { setRows([]); setParticipants([]); return; }
+    if (!selected || !tenantId) { setRows([]); setParticipants([]); setEnrollments({}); return; }
     const { data } = await supabase
       .from("attendance")
       .select("*")
@@ -72,159 +77,134 @@ export default function AttendancePage() {
       .eq("session_id", selected) as { data: AttendanceRow[] | null };
     setRows(data ?? []);
     const sess = sessions.find((s) => s.id === selected);
-    if (!sess) { setParticipants([]); return; }
+    if (!sess) { setParticipants([]); setEnrollments({}); return; }
+
+    let list: StudentOpt[] = [];
     if (sess.class_id) {
       const { data: members } = await supabase.from("class_members").select("student_id").eq("tenant_id", tenantId).eq("class_id", sess.class_id).eq("status", "ACTIVE") as { data: { student_id: string }[] | null };
       const ids = members?.map((m) => m.student_id) ?? [];
-      if (!ids.length) return setParticipants([]);
-      const { data } = await supabase.from("students").select("id, name").eq("tenant_id", tenantId).eq("status", "ACTIVE").in("id", ids) as { data: StudentOpt[] | null };
-      setParticipants(data ?? []);
+      if (ids.length) {
+        const { data: studentsData } = await supabase.from("students").select("id, name, fee_type, fee_amount").eq("tenant_id", tenantId).eq("status", "ACTIVE").in("id", ids) as { data: StudentOpt[] | null };
+        list = studentsData ?? [];
+      }
     } else if (sess.student_id) {
-      const { data } = await supabase.from("students").select("id, name").eq("tenant_id", tenantId).eq("id", sess.student_id).maybeSingle() as { data: StudentOpt | null };
-      setParticipants(data ? [data] : []);
-    } else setParticipants([]);
+      const { data } = await supabase.from("students").select("id, name, fee_type, fee_amount").eq("tenant_id", tenantId).eq("id", sess.student_id).maybeSingle() as { data: StudentOpt | null };
+      list = data ? [data] : [];
+    }
+    setParticipants(list);
+
+    // Tarif per mapel: dipakai untuk menulis unit_price/charge_amount di absensi.
+    if (!list.length) return setEnrollments({});
+    const { data: enrollmentRows, error } = await supabase
+      .from("student_subjects")
+      .select("student_id, subject, fee_type, fee_amount")
+      .eq("tenant_id", tenantId)
+      .eq("status", "ACTIVE")
+      .in("student_id", list.map((s) => s.id)) as {
+      data: (SubjectFeeRow & { student_id: string })[] | null;
+      error: { message: string } | null;
+    };
+    if (error) return setEnrollments({});
+    const map: Record<string, SubjectFeeRow[]> = {};
+    for (const row of enrollmentRows ?? []) (map[row.student_id] ??= []).push(row);
+    setEnrollments(map);
   }, [selected, tenantId, sessions]);
   useEffect(() => { fetchAttendance(); }, [fetchAttendance]);
 
-  const syncPerSessionFee = async (studentId: string, sessionStartAt: string) => {
-    if (!tenantId) return null;
-    const { data: student } = await supabase
-      .from("students")
-      .select("id, name, fee_type, fee_amount, pricing_plan_id")
-      .eq("id", studentId)
-      .maybeSingle() as {
-      data: { id: string; name: string; fee_type: string; fee_amount: number; pricing_plan_id: string | null } | null;
-    };
-    if (!student) return null;
+  const unitFor = (student: StudentOpt, subject: string) =>
+    subjectUnitPrice(enrollments[student.id], subject, { fee_type: student.fee_type, fee_amount: student.fee_amount });
 
-    let plan: { billing_type: string; amount: number } | null = null;
-    if (student.pricing_plan_id) {
-      const { data: planRow } = await supabase
-        .from("pricing_plans")
-        .select("billing_type, amount")
-        .eq("id", student.pricing_plan_id)
-        .maybeSingle() as { data: { billing_type: string; amount: number } | null };
-      plan = planRow;
-    }
-
-    const { isPerSession, unitAmount } = resolvePerSessionUnit(student, plan);
-    if (!isPerSession) return { synced: false as const, reason: "monthly" as const };
-
-    const period = dayjs(sessionStartAt).format("YYYY-MM");
-    const { startIso, endIso } = getMonthIsoBounds(period);
-
-    const { data: billableRows } = await supabase
-      .from("attendance")
-      .select("id, sessions!inner(start_at)")
-      .eq("tenant_id", tenantId)
-      .eq("student_id", studentId)
-      .eq("billable", true)
-      .gte("sessions.start_at", startIso)
-      .lt("sessions.start_at", endIso) as { data: { id: string }[] | null };
-
-    const quantity = billableRows?.length ?? 0;
-
-    const { data: existingFee } = await supabase
-      .from("fees")
-      .select("id")
-      .eq("tenant_id", tenantId)
-      .eq("student_id", studentId)
-      .eq("period", period)
-      .eq("status", "UNPAID")
-      .eq("source_type", "ATTENDANCE")
-      .maybeSingle() as { data: { id: string } | null };
-
-    if (quantity === 0) {
-      if (existingFee) {
-        await supabase.from("fees").delete().eq("id", existingFee.id);
-      }
-      return { synced: true as const, quantity: 0, amount: 0, studentName: student.name };
-    }
-
-    const amount = quantity * unitAmount;
-    const description = `${student.name} · ${quantity} sesi (${period})`;
-
-    if (existingFee) {
-      const { error } = await supabase
-        .from("fees")
-        .update({ amount, quantity, unit_amount: unitAmount, description } as never)
-        .eq("id", existingFee.id);
-      if (error) throw error;
-    } else {
-      const { data: ts } = await supabase
-        .from("teacher_settings")
-        .select("default_due_day")
-        .eq("tenant_id", tenantId)
-        .maybeSingle() as { data: { default_due_day: number | null } | null };
-
-      const { error } = await supabase.from("fees").insert({
-        tenant_id: tenantId,
-        student_id: studentId,
-        period,
-        description,
-        amount,
-        quantity,
-        unit_amount: unitAmount,
-        due_date: computeDueDate(period, ts?.default_due_day),
-        status: "UNPAID",
-        source_type: "ATTENDANCE",
-        calculation_status: "FINAL",
-        invoice_no: generateInvoiceNo(),
-      } as never);
-      if (error) throw error;
-    }
-
-    return { synced: true as const, quantity, amount, studentName: student.name };
-  };
-
-  const mark = async (studentId: string, status: string) => {
-    if (!tenantId || !selected) return;
-    const sess = sessions.find((s) => s.id === selected);
-    const existing = rows.find((r) => r.student_id === studentId);
+  /** Simpan satu baris absensi. Nominal per mapel ditulis supaya Generate Tagihan akurat. */
+  const applyMark = async (student: StudentOpt, status: string, subject: string): Promise<boolean> => {
+    if (!tenantId || !selected) return false;
+    const existing = rows.find((r) => r.student_id === student.id);
     const billable = status !== "ABSENT_FREE";
+    const unit = unitFor(student, subject);
+    const base = { status, billable };
+    const charge = { unit_price: billable ? unit.unitAmount : 0, charge_amount: billable ? unit.unitAmount : 0 };
 
     if (existing) {
-      const { error } = await supabase
-        .from("attendance")
-        .update({ status, billable } as never)
-        .eq("id", existing.id);
-      if (error) return toast(error.message, "error");
+      const { error } = await supabase.from("attendance").update({ ...base, ...charge } as never).eq("id", existing.id);
+      if (error) {
+        // Database lama tanpa kolom tarif tetap bisa menyimpan status.
+        const missingCharge = error.message.includes("unit_price") || error.message.includes("charge_amount");
+        if (!missingCharge) {
+          toast(error.message, "error");
+          return false;
+        }
+        const retry = await supabase.from("attendance").update(base as never).eq("id", existing.id);
+        if (retry.error) {
+          toast(retry.error.message, "error");
+          return false;
+        }
+      }
       setRows((prev) => prev.map((r) => (r.id === existing.id ? { ...r, status } : r)));
     } else {
       const { data, error } = await supabase
         .from("attendance")
-        .insert({ tenant_id: tenantId, session_id: selected, student_id: studentId, status, billable } as never)
+        .insert({ tenant_id: tenantId, session_id: selected, student_id: student.id, ...base, ...charge } as never)
         .select() as { data: AttendanceRow[] | null; error: { message: string } | null };
-      if (error) return toast(error.message, "error");
+      if (error) {
+        const missingCharge = error.message.includes("unit_price") || error.message.includes("charge_amount");
+        if (!missingCharge) {
+          toast(error.message, "error");
+          return false;
+        }
+        const retry = await supabase
+          .from("attendance")
+          .insert({ tenant_id: tenantId, session_id: selected, student_id: student.id, ...base } as never)
+          .select() as { data: AttendanceRow[] | null; error: { message: string } | null };
+        if (retry.error) {
+          toast(retry.error.message, "error");
+          return false;
+        }
+        const inserted = retry.data?.[0];
+        if (inserted) setRows((prev) => [...prev, inserted]);
+        return true;
+      }
       if (data) setRows((prev) => [...prev, data[0]]);
     }
+    return true;
+  };
 
-    // Tandai sesi DONE otomatis agar langsung muncul di Laporan
-    if (sess && sess.status === "SCHEDULED") {
+  const mark = async (student: StudentOpt, status: string) => {
+    const sess = sessions.find((s) => s.id === selected);
+    if (!sess) return;
+    setSavingId(student.id);
+    const ok = await applyMark(student, status, sess.subject);
+    setSavingId(null);
+    if (!ok) return;
+
+    // Sesi otomatis selesai begitu ada absensi, agar muncul di Laporan.
+    if (sess.status === "SCHEDULED") {
       await supabase.from("sessions").update({ status: "DONE" } as never).eq("id", sess.id);
       setSessions((prev) => prev.map((s) => (s.id === sess.id ? { ...s, status: "DONE" } : s)));
     }
 
-    // Sinkronkan ke menu Tagihan untuk siswa bertarif per sesi
-    if (sess) {
-      try {
-        const res = await syncPerSessionFee(studentId, sess.start_at);
-        if (res?.synced) {
-          toast(
-            res.quantity > 0
-              ? `Absensi disimpan & tagihan ${res.studentName} (${res.quantity} sesi = ${formatRupiah(res.amount)}) masuk ke menu Tagihan.`
-              : `Absensi disimpan (gratis) & tagihan ${res.studentName} diperbarui.`,
-            "success"
-          );
-          return;
-        }
-      } catch (err: unknown) {
-        toast("Absensi tersimpan, tapi gagal sinkron tagihan: " + (err as Error).message, "error");
-        return;
-      }
-    }
+    const unit = unitFor(student, sess.subject);
+    toast(
+      unit.isPerSession
+        ? `Absensi disimpan — ${formatRupiah(unit.unitAmount)}/sesi masuk saat Generate Tagihan.`
+        : "Absensi disimpan & sesi ditandai selesai.",
+      "success"
+    );
+  };
 
-    toast("Kehadiran disimpan & sesi ditandai selesai.", "success");
+  const markAllPresent = async () => {
+    const sess = sessions.find((s) => s.id === selected);
+    if (!sess || !participants.length) return;
+    setBulkSaving(true);
+    let failed = 0;
+    for (const student of participants) {
+      const ok = await applyMark(student, "PRESENT", sess.subject);
+      if (!ok) failed++;
+    }
+    if (sess.status === "SCHEDULED") {
+      await supabase.from("sessions").update({ status: "DONE" } as never).eq("id", sess.id);
+      setSessions((prev) => prev.map((s) => (s.id === sess.id ? { ...s, status: "DONE" } : s)));
+    }
+    setBulkSaving(false);
+    toast(failed ? `${participants.length - failed} siswa ditandai hadir, ${failed} gagal.` : "Semua siswa ditandai hadir.", failed ? "error" : "success");
   };
 
   return (
@@ -233,7 +213,7 @@ export default function AttendancePage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Absensi</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Tandai kehadiran per sesi. Sesi otomatis selesai dan tagihan per sesi langsung masuk ke menu Tagihan.
+            Tandai kehadiran per sesi. Mapel per sesi dihitung otomatis saat Generate Tagihan.
           </p>
         </div>
         <input
@@ -280,19 +260,33 @@ export default function AttendancePage() {
               const sess = sessions.find((s) => s.id === selected);
               if (!sess) return <p className="text-sm text-slate-500">Sesi tidak ditemukan.</p>;
               if (!participants.length) return <p className="text-sm text-slate-500">{sess.class_id ? "Belum ada anggota aktif di kelas ini." : "Sesi ini tanpa siswa terikat. Hubungkan siswa atau kelas di jadwal."}</p>;
+              const doneCount = participants.filter((p) => rows.some((r) => r.student_id === p.id)).length;
               return (
                 <div className="space-y-4">
-                  <div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center font-bold text-brand-700">{sess.classes?.name?.charAt(0) ?? sess.students?.name?.charAt(0) ?? "?"}</div><div><div className="font-bold text-slate-800">{sess.classes?.name ?? sess.students?.name ?? "Kelas"}</div><div className="text-xs text-slate-600">{sess.subject} · {participants.length} siswa</div></div></div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-brand-100 flex items-center justify-center font-bold text-brand-700">{sess.classes?.name?.charAt(0) ?? sess.students?.name?.charAt(0) ?? "?"}</div><div><div className="font-bold text-slate-800">{sess.classes?.name ?? sess.students?.name ?? "Kelas"}</div><div className="text-xs text-slate-600">{sess.subject} · {participants.length} siswa · {doneCount} ditandai</div></div></div>
+                    <button onClick={markAllPresent} disabled={bulkSaving || doneCount === participants.length} className="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold disabled:opacity-40 flex items-center gap-1.5"><i className={`ti ${bulkSaving ? "ti-loader-2 animate-spin" : "ti-checks"}`} />Tandai semua hadir</button>
+                  </div>
                   <div className="space-y-3">{participants.map((student) => {
                     const att = rows.find((r) => r.student_id === student.id);
-                    return <div key={student.id} className="rounded-2xl border border-slate-100 p-4 space-y-3"><div className="flex justify-between items-center"><span className="font-semibold text-sm text-slate-800">{student.name}</span><span className="text-xs text-slate-500">{att ? `Status: ${att.status}` : "Belum ditandai"}</span></div><div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{[
-                      { v: "PRESENT", label: "Hadir", color: "bg-success-50 text-success-700 border-success-200" },
-                      { v: "ABSENT_BILLABLE", label: "Absen (Tagih)", color: "bg-warning-50 text-warning-700 border-warning-200" },
-                      { v: "ABSENT_FREE", label: "Absen (Gratis)", color: "bg-slate-100 text-slate-600 border-slate-200" },
-                    ].map((b) => <button key={b.v} onClick={() => mark(student.id, b.v)} className={`px-3 py-2.5 rounded-xl border text-sm font-bold ${att?.status === b.v ? b.color : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>{b.label}</button>)}</div></div>;
+                    const unit = unitFor(student, sess.subject);
+                    return <div key={student.id} className="rounded-2xl border border-slate-100 p-4 space-y-3">
+                      <div className="flex justify-between items-center gap-2">
+                        <div>
+                          <span className="font-semibold text-sm text-slate-800">{student.name}</span>
+                          {unit.isPerSession && <span className="ml-2 text-[11px] font-semibold text-brand-700">{formatRupiah(unit.unitAmount)}/sesi</span>}
+                        </div>
+                        <span className={`text-xs font-semibold ${att ? "text-slate-600" : "text-slate-400"}`}>{att ? STATUS_LABEL[att.status] ?? att.status : "Belum ditandai"}</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{[
+                        { v: "PRESENT", label: "Hadir", color: "bg-success-50 text-success-700 border-success-200" },
+                        { v: "ABSENT_BILLABLE", label: "Absen (Tagih)", color: "bg-warning-50 text-warning-700 border-warning-200" },
+                        { v: "ABSENT_FREE", label: "Absen (Gratis)", color: "bg-slate-100 text-slate-600 border-slate-200" },
+                      ].map((b) => <button key={b.v} onClick={() => mark(student, b.v)} disabled={savingId === student.id} className={`px-3 py-2.5 rounded-xl border text-sm font-bold disabled:opacity-60 ${att?.status === b.v ? b.color : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>{b.label}</button>)}</div>
+                    </div>;
                   })}</div>
                   <p className="text-xs text-slate-600">
-                    Billable otomatis: Hadir &amp; Absen (Tagih) memperbarui tagihan per sesi; Absen (Gratis) tidak ditagih.
+                    Hadir &amp; Absen (Tagih) terhitung sebagai sesi bertarif. Absen (Gratis) tidak ditagih. Tagihan per sesi dibuat saat menekan Generate Tagihan.
                   </p>
                 </div>
               );

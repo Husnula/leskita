@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
 import { generateInvoiceNo } from "@/lib/format";
-import { buildMonthlyDrafts, buildPerSessionDrafts, type PlanRow, type StudentRow } from "@/lib/fees";
+import { buildMonthlyDrafts, buildPerSessionDraftsBySubject, mergePerSessionIntoMonthly, type PlanRow, type StudentRow } from "@/lib/fees";
 import { formatRupiah } from "@/lib/format";
+import type { SubjectFeeRow } from "@/lib/students";
 
 export const runtime = "edge";
 
@@ -15,7 +16,7 @@ type TenantRow = {
   plan: { name: string; student_limit: number } | null;
 };
 
-type AttendanceRow = { id: string; student_id: string };
+type AttendanceRow = { id: string; student_id: string; sessions: { subject: string | null } | null };
 
 function monthBounds(period: string) {
   const [y, m] = period.split("-").map(Number);
@@ -100,6 +101,25 @@ export async function POST(request: Request) {
       planUsage.set(s.pricing_plan_id, (planUsage.get(s.pricing_plan_id) ?? 0) + 1);
     }
 
+    // Mapel terdaftar per siswa = sumber tarif per sesi per mapel (Fase F).
+    // Kalau migrasi 015 belum jalan, peta kosong dan tarif jatuh ke snapshot siswa.
+    const enrollmentsByStudent = new Map<string, SubjectFeeRow[]>();
+    const { data: enrollmentRows, error: enrollmentError } = await supabaseAdmin
+      .from("student_subjects")
+      .select("student_id, subject, fee_type, fee_amount")
+      .eq("tenant_id", profile.tenant_id)
+      .eq("status", "ACTIVE") as {
+      data: (SubjectFeeRow & { student_id: string })[] | null;
+      error: { message: string } | null;
+    };
+    if (!enrollmentError) {
+      for (const row of enrollmentRows ?? []) {
+        const list = enrollmentsByStudent.get(row.student_id) ?? [];
+        list.push(row);
+        enrollmentsByStudent.set(row.student_id, list);
+      }
+    }
+
     const { data: settings } = await supabaseAdmin
       .from("teacher_settings")
       .select("*")
@@ -139,19 +159,18 @@ export async function POST(request: Request) {
     let perSessionCreated = 0;
     let perSessionUnits = 0;
     let perSessionStudents = 0;
-    const attendanceIdsByStudent = new Map<string, string[]>();
 
     const { startIso, endIso } = monthBounds(period);
     const { data: attendanceRows, error: attendanceError } = await supabaseAdmin
       .from("attendance")
-      .select("id, student_id, sessions!inner(start_at)")
+      .select("id, student_id, sessions!inner(start_at, subject)")
       .eq("tenant_id", profile.tenant_id)
       .eq("billable", true)
       .is("fee_id", null)
       .gte("sessions.start_at", startIso)
       .lt("sessions.start_at", endIso) as { data: AttendanceRow[] | null; error: { message: string } | null };
 
-    let perSessionDrafts: ReturnType<typeof buildPerSessionDrafts>["drafts"] = [];
+    let perSessionDrafts: ReturnType<typeof buildPerSessionDraftsBySubject>["drafts"] = [];
 
     if (attendanceError) {
       if (attendanceError.message.includes("fee_id")) {
@@ -161,20 +180,32 @@ export async function POST(request: Request) {
         throw attendanceError;
       }
     } else {
-      for (const row of attendanceRows ?? []) {
-        const list = attendanceIdsByStudent.get(row.student_id) ?? [];
-        list.push(row.id);
-        attendanceIdsByStudent.set(row.student_id, list);
-      }
-      const counts = new Map<string, number>();
-      for (const [studentId, ids] of attendanceIdsByStudent) counts.set(studentId, ids.length);
-
-      const built = buildPerSessionDrafts(activeStudents, plans, counts);
+      const built = buildPerSessionDraftsBySubject(
+        activeStudents,
+        enrollmentsByStudent,
+        (attendanceRows ?? []).map((row) => ({
+          id: row.id,
+          student_id: row.student_id,
+          subject: row.sessions?.subject ?? null,
+        }))
+      );
       perSessionDrafts = built.drafts;
       perSessionSkipped.push(...built.skipped);
       perSessionUnits = perSessionDrafts.reduce((sum, d) => sum + d.quantity, 0);
       perSessionStudents = perSessionDrafts.length;
     }
+
+    // Siswa bermapel bulanan + per sesi tetap satu tagihan: gabung nominal sesi
+    // ke draft bulanan, dan ingat baris absensi yang ikut terbayar.
+    const mergedAttendanceIds = new Map<string, string[]>();
+    for (const draft of perSessionDrafts) {
+      const monthlyDraft = monthly.drafts.find((m) => m.student_id === draft.student_id);
+      if (!monthlyDraft) continue;
+      mergedAttendanceIds.set(draft.student_id, draft.attendance_ids ?? []);
+    }
+    perSessionDrafts = mergePerSessionIntoMonthly(monthly.drafts, perSessionDrafts);
+    perSessionUnits = perSessionDrafts.reduce((sum, d) => sum + d.quantity, 0);
+    perSessionStudents = perSessionDrafts.length;
 
     if (monthly.drafts.length === 0 && perSessionDrafts.length === 0) {
       return NextResponse.json({
@@ -295,6 +326,19 @@ export async function POST(request: Request) {
       }));
       const { error: linkError } = await supabaseAdmin.from("fee_student_link").insert(linkPayload as never);
       if (linkError) throw linkError;
+
+      // Absensi per sesi yang sudah digabung ke tagihan ini ditandai lunas tagih,
+      // supaya Generate berikutnya tidak menagih ulang.
+      for (const gs of groupStudents) {
+        const ids = mergedAttendanceIds.get(gs.student_id);
+        if (!ids?.length) continue;
+        const { error: attendanceLinkError } = await supabaseAdmin
+          .from("attendance")
+          .update({ fee_id: feeId } as never)
+          .in("id", ids)
+          .is("fee_id", null);
+        if (attendanceLinkError) throw attendanceLinkError;
+      }
     }
 
     // --- Per-session drafts: tetap per-siswa ---
@@ -323,6 +367,19 @@ export async function POST(request: Request) {
 
       perSessionCreated = perSessionPayload.length;
       perSessionTotal = perSessionPayload.reduce((sum, p) => sum + p.amount, 0);
+
+      // Tandai absensi yang sudah masuk tagihan supaya tidak ditagih dua kali.
+      const feeIdByStudent = new Map((inserted ?? []).map((row) => [row.student_id, row.id]));
+      for (const draft of perSessionDrafts) {
+        const feeId = feeIdByStudent.get(draft.student_id);
+        if (!feeId || !draft.attendance_ids?.length) continue;
+        const { error: linkError } = await supabaseAdmin
+          .from("attendance")
+          .update({ fee_id: feeId } as never)
+          .in("id", draft.attendance_ids)
+          .is("fee_id", null);
+        if (linkError) throw linkError;
+      }
     }
 
     return NextResponse.json({
