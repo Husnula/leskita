@@ -18,6 +18,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifs, setNotifs] = useState<NotifItem[]>([]);
   const [notifCount, setNotifCount] = useState(0);
+  const [notifTenantId, setNotifTenantId] = useState<string | null>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [dynamicCmdItems, setDynamicCmdItems] = useState<{ label: string; href: string; keywords?: string }[]>([]);
   const router = useRouter();
@@ -62,7 +63,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     let readKeys: string[] = [];
     try { readKeys = JSON.parse(localStorage.getItem('leskita:notifs:' + userId + ':' + tenantId) || '[]'); } catch { /* Storage may be unavailable. */ }
     const unread = items.filter(n => !readKeys.includes(n.id + ':' + n.title + ':' + n.desc));
-    setNotifs(unread.slice(0,10));
+    setNotifTenantId(tenantId);
+    setNotifs(unread);
     setNotifCount(unread.length);
   }, []);
   useEffect(() => {
@@ -107,12 +109,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     })();
     return () => { if (channel) supabase.removeChannel(channel); };
   }, [user, role, fetchNotifs]);
-  const markNotifsRead = async () => {
-    if (!user) return;
-    const { data: profile } = await supabase.from('profiles').select('tenant_id').eq('id', user.id).single() as { data: { tenant_id: string } | null };
-    if (!profile) return;
+  const markNotifsRead = () => {
+    if (!user || !notifTenantId) return;
     try {
-      const key = 'leskita:notifs:' + user.id + ':' + profile.tenant_id;
+      const key = 'leskita:notifs:' + user.id + ':' + notifTenantId;
       const previous: string[] = JSON.parse(localStorage.getItem(key) || '[]');
       localStorage.setItem(key, JSON.stringify([...new Set([...previous, ...notifs.map(n => n.id + ':' + n.title + ':' + n.desc)])]));
       setNotifs([]); setNotifCount(0); setNotifOpen(false);
