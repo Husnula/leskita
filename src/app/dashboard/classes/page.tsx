@@ -6,7 +6,7 @@ import { useFeedback } from "@/components/UiFeedback";
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none";
 type ClassRow = { id: string; name: string; class_type: string; subject: string; location: string | null; status: string; duration_minutes: number; default_fee_type: string; default_fee_amount: number };
 type StudentOpt = { id: string; name: string; subject: string };
-type MemberRow = { id: string; student_id: string; fee_type: string; fee_amount: number; students: { name: string } | null };
+type MemberRow = { id: string; student_id: string; fee_type: string; fee_amount: number; billing_timing?: string | null; package_sessions?: number | null; students: { name: string } | null };
 export default function ClassesPage() {
   const { toast, confirm } = useFeedback();
   const [classes, setClasses] = useState<ClassRow[]>([]);
@@ -56,9 +56,21 @@ export default function ClassesPage() {
   };
   const manageMembers = async (c: ClassRow) => {
     if (!tenantId) return;
-    const { data, error } = await supabase.from('class_members').select('id, student_id, fee_type, fee_amount, students(name)').eq('tenant_id', tenantId).eq('class_id', c.id).eq('status', 'ACTIVE') as { data: MemberRow[] | null; error: { message: string } | null };
+    const first = await supabase.from('class_members').select('id, student_id, fee_type, fee_amount, billing_timing, package_sessions, students(name)').eq('tenant_id', tenantId).eq('class_id', c.id).eq('status', 'ACTIVE') as { data: MemberRow[] | null; error: { message: string } | null };
+    // Migrasi 019 belum jalan: mode bayar tidak tersedia.
+    const result = first.error
+      ? await supabase.from('class_members').select('id, student_id, fee_type, fee_amount, students(name)').eq('tenant_id', tenantId).eq('class_id', c.id).eq('status', 'ACTIVE') as { data: MemberRow[] | null; error: { message: string } | null }
+      : first;
+    if (result.error) return toast(result.error.message, "error");
+    setMembersClass(c); setMembers(result.data ?? []); setMemberToAdd("");
+  };
+  /** Ubah cara bayar peserta: bayar di akhir atau paket pertemuan (bayar di awal). */
+  const updateMemberTiming = async (member: MemberRow, timing: string) => {
+    const quota = Number(member.package_sessions) || 8;
+    const { error } = await supabase.from('class_members').update({ billing_timing: timing, package_sessions: quota } as never).eq('id', member.id);
     if (error) return toast(error.message, "error");
-    setMembersClass(c); setMembers(data ?? []); setMemberToAdd("");
+    setMembers(prev => prev.map(m => m.id === member.id ? { ...m, billing_timing: timing, package_sessions: quota } : m));
+    toast(timing === 'PREPAID' ? `Peserta memakai paket ${quota} pertemuan.` : "Peserta kembali bayar di akhir.", "success");
   };
   const addMember = async () => {
     if (!tenantId || !membersClass || !memberToAdd || isAddingMember) return;
@@ -129,7 +141,7 @@ export default function ClassesPage() {
             <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">Anggota Kelas</h3><p className="text-xs text-slate-500">{membersClass.name}</p></div><button onClick={()=>setMembersClass(null)} className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400"><i className="ti ti-x" /></button></div>
             <div className="p-6 space-y-4">
               <div className="flex gap-2"><select value={memberToAdd} onChange={e=>setMemberToAdd(e.target.value)} className={inputClass}><option value="">-- Pilih siswa aktif --</option>{students.filter(s=>!members.some(m=>m.student_id===s.id)).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><button onClick={addMember} disabled={!memberToAdd || isAddingMember} className="px-4 rounded-xl bg-brand-600 text-white text-sm font-semibold disabled:opacity-50">{isAddingMember ? "Menambahkan..." : "Tambah"}</button></div>
-              {members.length ? <div className="divide-y divide-slate-100">{members.map(m=><div key={m.id} className="flex items-center justify-between py-3"><div><p className="text-sm font-semibold text-slate-800">{m.students?.name ?? "Siswa"}</p><p className="text-xs text-slate-500">{m.fee_type} · Rp {Number(m.fee_amount).toLocaleString('id-ID')}</p></div><button onClick={()=>removeMember(m)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-danger-500 border border-danger-200 hover:bg-danger-50">Keluarkan</button></div>)}</div> : <p className="py-6 text-center text-sm text-slate-500">Belum ada anggota kelas.</p>}
+              {members.length ? <div className="divide-y divide-slate-100">{members.map(m=><div key={m.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="text-sm font-semibold text-slate-800">{m.students?.name ?? "Siswa"}</p><p className="text-xs text-slate-500">{m.fee_type === 'PER_SESSION' ? 'Per sesi' : 'Bulanan'} · Rp {Number(m.fee_amount).toLocaleString('id-ID')}{m.billing_timing === 'PREPAID' ? ` · paket ${Number(m.package_sessions) || 8} pertemuan` : ''}</p></div><div className="flex items-center gap-2 shrink-0"><select value={m.billing_timing ?? "ARREAR"} onChange={(e)=>updateMemberTiming(m, e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"><option value="ARREAR">Bayar di akhir</option><option value="PREPAID">Paket</option></select><button onClick={()=>removeMember(m)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-danger-500 border border-danger-200 hover:bg-danger-50">Keluarkan</button></div></div>)}</div> : <p className="py-6 text-center text-sm text-slate-500">Belum ada anggota kelas.</p>}
             </div>
           </div>
         </div>

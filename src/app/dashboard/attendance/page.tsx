@@ -33,6 +33,7 @@ export default function AttendancePage() {
   const [participants, setParticipants] = useState<StudentOpt[]>([]);
   const [enrollments, setEnrollments] = useState<Record<string, SubjectFeeRow[]>>({});
   const [memberFees, setMemberFees] = useState<Record<string, MemberFee>>({});
+  const [packages, setPackages] = useState<Record<string, { id: string; subject: string; remaining: number }[]>>({});
   const [material, setMaterial] = useState("");
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export default function AttendancePage() {
   useEffect(() => { fetchSessions(); }, [fetchSessions]);
 
   const fetchAttendance = useCallback(async () => {
-    if (!selected || !tenantId) { setRows([]); setParticipants([]); setEnrollments({}); setMemberFees({}); return; }
+    if (!selected || !tenantId) { setRows([]); setParticipants([]); setEnrollments({}); setMemberFees({}); setPackages({}); return; }
     const { data } = await supabase
       .from("attendance")
       .select("*")
@@ -102,22 +103,67 @@ export default function AttendancePage() {
     setMemberFees(fees);
 
     // Tarif per mapel: dipakai untuk menulis unit_price/charge_amount di absensi.
-    if (!list.length) return setEnrollments({});
-    const { data: enrollmentRows, error } = await supabase
+    if (!list.length) { setEnrollments({}); setPackages({}); return; }
+    const enrollmentQuery = await supabase
       .from("student_subjects")
-      .select("student_id, subject, fee_type, fee_amount")
+      .select("student_id, subject, fee_type, fee_amount, billing_timing, package_sessions")
       .eq("tenant_id", tenantId)
       .eq("status", "ACTIVE")
       .in("student_id", list.map((s) => s.id)) as {
       data: (SubjectFeeRow & { student_id: string })[] | null;
       error: { message: string } | null;
     };
-    if (error) return setEnrollments({});
+    // Migrasi 019 belum jalan: mode bayar tidak tersedia, mapel tetap dipakai.
+    const enrollmentRows = enrollmentQuery.error
+      ? (await supabase
+          .from("student_subjects")
+          .select("student_id, subject, fee_type, fee_amount")
+          .eq("tenant_id", tenantId)
+          .eq("status", "ACTIVE")
+          .in("student_id", list.map((s) => s.id)) as { data: (SubjectFeeRow & { student_id: string })[] | null }).data
+      : enrollmentQuery.data;
     const map: Record<string, SubjectFeeRow[]> = {};
     for (const row of enrollmentRows ?? []) (map[row.student_id] ??= []).push(row);
     setEnrollments(map);
+
+    // Paket pertemuan aktif: pertemuan berikutnya memotong kuota paket,
+    // bukan jadi tagihan per sesi baru.
+    const { data: packageRows, error: packageError } = await supabase
+      .from("fees")
+      .select("id, student_id, subject, quantity, created_at")
+      .eq("tenant_id", tenantId)
+      .eq("charge_mode", "PACKAGE")
+      .in("student_id", list.map((s) => s.id))
+      .order("created_at") as {
+      data: { id: string; student_id: string; subject: string | null; quantity: number | null }[] | null;
+      error: { message: string } | null;
+    };
+    if (packageError || !packageRows) { setPackages({}); return; }
+
+    const packageIds = packageRows.map((row) => row.id);
+    const usedByFee: Record<string, number> = {};
+    if (packageIds.length) {
+      const { data: linked } = await supabase
+        .from("attendance")
+        .select("fee_id")
+        .in("fee_id", packageIds) as { data: { fee_id: string | null }[] | null };
+      for (const row of linked ?? []) if (row.fee_id) usedByFee[row.fee_id] = (usedByFee[row.fee_id] ?? 0) + 1;
+    }
+    const packageMap: Record<string, { id: string; subject: string; remaining: number }[]> = {};
+    for (const row of packageRows) {
+      const remaining = Math.max(Math.round(Number(row.quantity) || 0), 0) - (usedByFee[row.id] ?? 0);
+      if (remaining <= 0) continue;
+      (packageMap[row.student_id] ??= []).push({ id: row.id, subject: row.subject ?? "", remaining });
+    }
+    setPackages(packageMap);
   }, [selected, tenantId, sessions]);
   useEffect(() => { fetchAttendance(); }, [fetchAttendance]);
+
+  /** Paket aktif yang menanggung pertemuan mapel ini (kalau ada). */
+  const packageFor = (studentId: string, subject: string | null | undefined) => {
+    const key = (subject ?? "").trim().toLowerCase();
+    return (packages[studentId] ?? []).find((row) => row.subject.trim().toLowerCase() === key) ?? null;
+  };
 
   const unitFor = (student: StudentOpt, sess: SessionRow) => {
     // Kelas grup: tarif peserta kelas (class_members) yang berlaku, bukan snapshot siswa.
@@ -148,8 +194,14 @@ export default function AttendancePage() {
     const existing = rows.find((r) => r.student_id === student.id);
     const billable = status !== "ABSENT_FREE";
     const unit = unitFor(student, sess);
+    const pkg = billable ? packageFor(student.id, sess.subject) : null;
     const base = { status, billable };
-    const charge = { unit_price: billable ? unit.unitAmount : 0, charge_amount: billable ? unit.unitAmount : 0 };
+    const charge = {
+      unit_price: billable ? unit.unitAmount : 0,
+      // Pertemuan yang ditanggung paket tidak menambah tagihan baru.
+      charge_amount: billable && !pkg ? unit.unitAmount : 0,
+      ...(pkg ? { fee_id: pkg.id } : {}),
+    };
 
     if (existing) {
       const { error } = await supabase.from("attendance").update({ ...base, ...charge } as never).eq("id", existing.id);

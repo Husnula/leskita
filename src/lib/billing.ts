@@ -115,3 +115,47 @@ export function generateReceiptNoAttempt(date: Date, attempt: number, random?: (
 export function billingTimingLabel(timing: string | null | undefined) {
   return normalizeBillingTiming(timing) === "PREPAID" ? "Bayar di awal (paket)" : "Bayar di akhir";
 }
+
+export type PackageFeeRow = {
+  id: string;
+  subject: string | null;
+  quantity: number | null;
+  status: string;
+  created_at: string | null;
+};
+
+export type PackageDecision =
+  | { action: "create"; quota: number }
+  | { action: "wait"; reason: string }
+  | { action: "blocked"; reason: string }
+  | { action: "skip"; reason: string };
+
+/**
+ * Kapan paket pertemuan berikutnya boleh diterbitkan:
+ *   - belum ada paket            -> terbitkan
+ *   - kuota lama belum habis     -> tunggu
+ *   - kuota habis tapi belum lunas -> tahan (jangan menumpuk utang)
+ *   - kuota habis & sudah lunas  -> terbitkan paket baru
+ */
+export function nextPackageDecision(
+  latest: PackageFeeRow | null,
+  used: number,
+  packageSessions: number,
+  unitAmount: number
+): PackageDecision {
+  const quota = normalizePackageSessions(packageSessions);
+  if (!Number.isFinite(Number(unitAmount)) || Number(unitAmount) <= 0) {
+    return { action: "skip", reason: "tarif mapel belum diisi" };
+  }
+  if (!latest) return { action: "create", quota };
+
+  const total = Math.max(Math.round(Number(latest.quantity) || quota), 1);
+  const consumed = Math.max(Math.round(Number(used) || 0), 0);
+  if (consumed < total) {
+    return { action: "wait", reason: `paket masih tersisa ${total - consumed} pertemuan` };
+  }
+  if (latest.status !== "PAID") {
+    return { action: "blocked", reason: "paket sebelumnya belum lunas" };
+  }
+  return { action: "create", quota };
+}

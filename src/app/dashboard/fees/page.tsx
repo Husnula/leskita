@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { useDebounce } from "@/lib/useDebounce";
 import { logger } from "@/lib/logger";
@@ -14,7 +15,7 @@ import { useFeedback } from "@/components/UiFeedback";
 dayjs.locale('id');
 const PAGE_SIZE = 10;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
-type FeeRow = { id: string; invoice_no: string | null; period: string; amount: number; status: string; due_date: string; created_at: string | null; description: string; students: { name: string; parent_phone: string | null } | null };
+type FeeRow = { id: string; invoice_no: string | null; receipt_no: string | null; paid_at: string | null; paid_amount: number | null; period: string; amount: number; status: string; due_date: string; created_at: string | null; description: string; charge_mode: string | null; students: { name: string; parent_phone: string | null } | null };
 type StudentOpt = { id: string; name: string; fee_amount: number };
 type GenNote = { student: string; reason: string };
 type GenSummary = {
@@ -26,6 +27,7 @@ type GenSummary = {
   dueDate?: string;
   skipped: { perSession: GenNote[]; noFee: GenNote[]; existing: GenNote[] };
   perSession?: { ready: boolean; created: number; students: number; units: number; total: number; mergedUnits?: number; mergedTotal?: number; skipped: GenNote[] };
+  package?: { ready: boolean; created: number; quota: number; total: number; skipped: GenNote[] };
 };
 export default function FeesPage() {
   const { toast, confirm } = useFeedback();
@@ -41,6 +43,7 @@ export default function FeesPage() {
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [paymentInstructions, setPaymentInstructions] = useState("Silakan transfer ke rekening BCA 1234567890 a.n Pengajar");
+  const [pendingPayments, setPendingPayments] = useState(0);
   const [waTemplate, setWaTemplate] = useState("");
   const [formData, setFormData] = useState({ student_id: "", period: dayjs().format("YYYY-MM"), description: "Tagihan Les Bulanan", amount: 0, due_date: dayjs().add(10, 'day').format("YYYY-MM-DD") });
   const [genSummary, setGenSummary] = useState<GenSummary | null>(null);
@@ -72,6 +75,13 @@ export default function FeesPage() {
         const { data: ts } = await supabase.from('teacher_settings').select('payment_instructions, whatsapp_template').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { payment_instructions: string | null; whatsapp_template: string | null } | null };
         if (ts?.payment_instructions) setPaymentInstructions(ts.payment_instructions);
         if (ts?.whatsapp_template) setWaTemplate(ts.whatsapp_template);
+        // Jumlah konfirmasi pembayaran yang menunggu verifikasi (migrasi 019).
+        const { count: pendingCount } = await supabase
+          .from('payments')
+          .select('id', { count: 'exact', head: true })
+          .eq('tenant_id', profile.tenant_id)
+          .eq('status', 'PENDING');
+        setPendingPayments(pendingCount ?? 0);
       }
     } catch (e) { logger.error("fetch fees", e); } finally { setLoading(false); }
   }, [debouncedSearch, statusFilter, page]);
@@ -124,9 +134,13 @@ export default function FeesPage() {
   };
   const downloadPDF = async (fee: FeeRow) => {
     try {
-      const blob = await pdf(<InvoiceDocument type={fee.status === 'PAID' ? 'RECEIPT' : 'INVOICE'} invoiceNumber={fee.invoice_no ?? "-"} date={dayjs(fee.created_at ?? undefined).format('DD MMMM YYYY')} studentName={fee.students?.name ?? fee.description ?? "Tagihan keluarga"} parentName="Orang Tua / Wali Siswa" period={fee.period} amount={fee.amount} description={fee.description} paymentInstructions={paymentInstructions} />).toBlob();
+      const isReceipt = fee.status === 'PAID';
+      const docNumber = isReceipt ? (fee.receipt_no ?? fee.invoice_no ?? "-") : (fee.invoice_no ?? "-");
+      const docDate = dayjs(isReceipt ? (fee.paid_at ?? fee.created_at ?? undefined) : (fee.created_at ?? undefined)).format('DD MMMM YYYY');
+      const docAmount = isReceipt ? Number(fee.paid_amount ?? fee.amount) : fee.amount;
+      const blob = await pdf(<InvoiceDocument type={isReceipt ? 'RECEIPT' : 'INVOICE'} invoiceNumber={docNumber} date={docDate} studentName={fee.students?.name ?? fee.description ?? "Tagihan keluarga"} parentName="Orang Tua / Wali Siswa" period={fee.period} amount={docAmount} description={fee.description} paymentInstructions={paymentInstructions} />).toBlob();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = `${fee.invoice_no ?? fee.id}.pdf`; a.click(); URL.revokeObjectURL(url);
+      const a = document.createElement('a'); a.href = url; a.download = `${docNumber}.pdf`; a.click(); URL.revokeObjectURL(url);
     } catch { toast("Gagal membuat PDF.", "error"); }
   };
   const buildWaMessage = (fee: FeeRow) => buildFeeWaMessage(fee, { whatsapp_template: waTemplate, payment_instructions: paymentInstructions });
@@ -164,6 +178,12 @@ export default function FeesPage() {
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
         <div><h1 className="text-2xl font-bold text-slate-900 tracking-tight">Tagihan & Pembayaran</h1><p className="text-sm text-slate-500 mt-1">Kelola tagihan, pantau overdue, WA & PDF.</p></div>
         <div className="flex flex-col sm:flex-row gap-3">
+          <Link href="/dashboard/fees/submissions" className="relative w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold flex items-center justify-center gap-2">
+            <i className="ti ti-receipt-2 text-lg" />Konfirmasi
+            {pendingPayments > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-danger-500 text-white text-[10px] font-bold flex items-center justify-center">{pendingPayments > 99 ? "99+" : pendingPayments}</span>
+            )}
+          </Link>
           <button onClick={generateAutoFees} disabled={isSubmitting} className="w-full sm:w-auto px-5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><i className={`ti ${isSubmitting ? 'ti-loader-2 animate-spin' : 'ti-refresh'} text-lg`} />Auto-Generate</button>
           <button onClick={() => setIsModalOpen(true)} className="w-full sm:w-auto px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2"><i className="ti ti-file-invoice text-lg" />Buat Tagihan</button>
         </div>
@@ -202,6 +222,16 @@ export default function FeesPage() {
                   <div className="text-[11px] text-slate-500">{genSummary.perSession?.mergedUnits} pertemuan digabung ke tagihan bulanan</div>
                 )}
               </div>
+              <div className={`rounded-xl border p-3 ${genSummary.package?.created ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50"}`}>
+                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-slate-600"><i className="ti ti-package" /> Paket pertemuan</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{genSummary.package?.created ?? 0} tagihan paket</div>
+                <div className="text-xs text-slate-500">
+                  {genSummary.package?.quota ?? 0} pertemuan · {formatRupiah(genSummary.package?.total ?? 0)}
+                </div>
+                {genSummary.package?.ready === false && (
+                  <div className="text-[11px] text-warning-600">Jalankan migrasi 020 untuk kolom mapel paket.</div>
+                )}
+              </div>
             </div>
           )}
 
@@ -211,6 +241,7 @@ export default function FeesPage() {
               { key: "perSession", label: "Per sesi tanpa absensi", tone: "brand", notes: genSummary.skipped.perSession },
               { key: "existing", label: "Sudah punya tagihan", tone: "slate", notes: genSummary.skipped.existing },
               { key: "attendance", label: "Absensi belum bisa ditagih", tone: "danger", notes: genSummary.perSession?.skipped ?? [] },
+              { key: "package", label: "Paket pertemuan", tone: "slate", notes: genSummary.package?.skipped ?? [] },
             ].filter(g => g.notes.length > 0);
             if (groups.length === 0) return null;
             return (
@@ -251,7 +282,10 @@ export default function FeesPage() {
                   <tr key={fee.id} className={`hover:bg-slate-50/80 group ${overdue ? 'bg-danger-50/30' : ''}`}>
                     <td className="px-6 py-4 font-mono text-sm font-semibold text-brand-600">{fee.invoice_no}</td>
                     <td className="px-6 py-4 font-semibold text-slate-800 text-sm">{fee.students?.name ?? fee.description ?? "Tagihan keluarga"}</td>
-                    <td className="px-6 py-4 text-xs text-slate-500 max-w-[220px] truncate" title={fee.description}>{fee.description}</td>
+                    <td className="px-6 py-4 text-xs text-slate-500 max-w-[220px] truncate" title={fee.description}>
+                      {fee.charge_mode === 'PACKAGE' && <span className="mr-1.5 inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 border border-brand-100"><i className="ti ti-package" />Paket</span>}
+                      {fee.description}
+                    </td>
                     <td className="px-6 py-4 text-sm text-slate-600">{fee.period}</td>
                     <td className={`px-6 py-4 text-sm font-medium ${overdue ? 'text-danger-600 font-bold' : 'text-slate-600'}`}>{dayjs(fee.due_date).format('DD MMM YYYY')}{overdue && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-danger-500 text-white">OVERDUE</span>}</td>
                     <td className="px-6 py-4 text-sm font-bold text-slate-800">{formatRupiah(fee.amount)}</td>

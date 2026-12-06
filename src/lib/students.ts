@@ -83,6 +83,8 @@ export type StudentSubjectInput = {
   pricing_plan_id?: string | null;
   fee_type?: string | null;
   fee_amount?: number | null;
+  billing_timing?: string | null;
+  package_sessions?: number | null;
 };
 
 const normalizedSubject = (value: string) => value.trim().replace(/\s+/g, " ");
@@ -99,7 +101,13 @@ export function validateStudentSubjects(subjects: StudentSubjectInput[] | undefi
     const key = row.subject.toLowerCase();
     if (seen.has(key)) return `Mapel "${row.subject}" ditulis lebih dari sekali.`;
     seen.add(key);
-    if (Number(row.fee_amount) < 0) return "Tarif mapel tidak boleh negatif.";
+    if (Number(row.fee_amount) < 0) return `Tarif mapel "${row.subject}" tidak boleh negatif.`;
+    if (row.billing_timing === "PREPAID") {
+      const quota = Math.round(Number(row.package_sessions));
+      if (!Number.isFinite(quota) || quota < 1 || quota > 60) {
+        return `Jumlah pertemuan paket "${row.subject}" harus 1–60.`;
+      }
+    }
   }
   return null;
 }
@@ -170,6 +178,8 @@ export type SubjectFeeRow = {
   pricing_plan_id?: string | null;
   fee_type?: string | null;
   fee_amount?: number | null;
+  billing_timing?: string | null;
+  package_sessions?: number | null;
 };
 
 /**

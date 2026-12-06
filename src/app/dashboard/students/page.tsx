@@ -15,9 +15,9 @@ import {
   summarizeFeeLabel, validateStudentAcademic, validateStudentSubjects, type StudentSubjectInput,
 } from "@/lib/students";
 type Student = { id: string; name: string; grade: string | null; education_level: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; family_id?: string | null; start_date?: string | null; status: string; created_at: string | null; access_code?: string | null; };
-type Enrollment = { id?: string; subject: string; pricing_plan_id: string | null; fee_type: string; fee_amount: number; status?: string };
-type SubjectRow = { subject: string; pricing_plan_id: string; fee_type: string; fee_amount: number };
-const emptySubject = (fee = 0): SubjectRow => ({ subject: "", pricing_plan_id: "", fee_type: "MONTHLY", fee_amount: fee });
+type Enrollment = { id?: string; subject: string; pricing_plan_id: string | null; fee_type: string; fee_amount: number; status?: string; billing_timing?: string | null; package_sessions?: number | null };
+type SubjectRow = { subject: string; pricing_plan_id: string; fee_type: string; fee_amount: number; billing_timing: string; package_sessions: number };
+const emptySubject = (fee = 0): SubjectRow => ({ subject: "", pricing_plan_id: "", fee_type: "MONTHLY", fee_amount: fee, billing_timing: "ARREAR", package_sessions: 8 });
 const PAGE_SIZE = 12;
 const inputClass = "w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 outline-none transition-all placeholder:text-slate-400";
 function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
@@ -78,7 +78,7 @@ export default function StudentsPage() {
         const pageIds = rows.map((s) => s.id);
         const { data: enrollmentRows, error: enrollmentError } = await supabase
           .from('student_subjects')
-          .select('id, student_id, subject, pricing_plan_id, fee_type, fee_amount')
+          .select('id, student_id, subject, pricing_plan_id, fee_type, fee_amount, billing_timing, package_sessions')
           .in('student_id', pageIds)
           .eq('status', 'ACTIVE') as { data: (Enrollment & { student_id: string })[] | null; error: { message: string } | null };
         if (!enrollmentError && enrollmentRows) {
@@ -196,8 +196,8 @@ export default function StudentsPage() {
     });
     const existing = subjectsByStudent[s.id];
     setSubjects(existing?.length
-      ? existing.map((row) => ({ subject: row.subject, pricing_plan_id: row.pricing_plan_id ?? "", fee_type: row.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", fee_amount: Number(row.fee_amount) || 0 }))
-      : [{ subject: s.subject, pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", fee_amount: Number(s.fee_amount) || 0 }]);
+      ? existing.map((row) => ({ subject: row.subject, pricing_plan_id: row.pricing_plan_id ?? "", fee_type: row.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", fee_amount: Number(row.fee_amount) || 0, billing_timing: row.billing_timing === "PREPAID" ? "PREPAID" : "ARREAR", package_sessions: Number(row.package_sessions) || 8 }))
+      : [{ subject: s.subject, pricing_plan_id: s.pricing_plan_id ?? "", fee_type: s.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY", fee_amount: Number(s.fee_amount) || 0, billing_timing: "ARREAR", package_sessions: 8 }]);
     setIsModalOpen(true);
   };
   const validate = () => {
@@ -240,6 +240,8 @@ export default function StudentsPage() {
             pricing_plan_id: row.pricing_plan_id || null,
             fee_type: row.fee_type,
             fee_amount: Number(row.fee_amount) || 0,
+            billing_timing: row.billing_timing,
+            package_sessions: Number(row.package_sessions) || 8,
           })),
         }),
       });
@@ -492,6 +494,26 @@ export default function StudentsPage() {
                           <button type="button" onClick={() => removeSubject(index)} disabled={subjects.length === 1} title="Hapus mapel" className="w-9 h-[42px] rounded-lg border border-slate-200 bg-white text-danger-500 flex items-center justify-center hover:bg-danger-50 disabled:opacity-40 disabled:cursor-not-allowed">
                             <i className="ti ti-trash text-base" />
                           </button>
+                          <div className="md:col-span-4 flex flex-wrap items-end gap-2">
+                            <div className="flex flex-col gap-1 flex-1 min-w-[160px]">
+                              <label className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Cara bayar</label>
+                              <select value={row.billing_timing} onChange={(e) => updateSubject(index, { billing_timing: e.target.value })} className={inputClass}>
+                                <option value="ARREAR">Bayar di akhir (per bulan/sesi)</option>
+                                <option value="PREPAID">Paket pertemuan (bayar di awal)</option>
+                              </select>
+                            </div>
+                            {row.billing_timing === "PREPAID" && (
+                              <div className="flex flex-col gap-1 w-[120px]">
+                                <label className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Pertemuan</label>
+                                <input type="number" min={1} max={60} value={row.package_sessions} onChange={(e) => updateSubject(index, { package_sessions: Number(e.target.value) })} className={inputClass} />
+                              </div>
+                            )}
+                            {row.billing_timing === "PREPAID" && (
+                              <p className="text-[11px] text-slate-500 pb-2.5">
+                                Tagihan paket {formatRupiah((Number(row.fee_amount) || 0) * (Number(row.package_sessions) || 1))} terbit otomatis saat paket sebelumnya selesai &amp; lunas.
+                              </p>
+                            )}
+                          </div>
                           {plan && (
                             <p className="md:col-span-4 flex items-center gap-1.5 text-[11px] text-slate-500">
                               <i className={`ti ${plan.billing_type === "MONTHLY" ? "ti-calendar-month" : "ti-repeat"}`} />

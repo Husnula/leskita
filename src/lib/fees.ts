@@ -6,6 +6,7 @@
 // Ditambah: potongan tetap per siswa dan prorate bulan pertama (opsional per guru).
 
 import { formatRupiah } from "./format";
+import { nextPackageDecision, normalizePackageSessions, type PackageFeeRow } from "./billing";
 import { subjectUnitPrice, type SubjectFeeRow } from "./students";
 
 export type StudentRow = {
@@ -36,6 +37,8 @@ export type ClassFeeRow = {
   subject?: string | null;
   fee_type?: string | null;
   fee_amount?: number | null;
+  billing_timing?: string | null;
+  package_sessions?: number | null;
 };
 
 export type MonthlyDraft = {
@@ -116,14 +119,20 @@ export function buildMonthlyDrafts(
     const privateRows = enrollments?.get(s.id) ?? [];
     const groupRows = classFees?.get(s.id) ?? [];
     const hasRegistration = privateRows.length > 0 || groupRows.length > 0;
-    const privateMonthly = privateRows.filter((row) => row.fee_type !== "PER_SESSION");
-    const groupMonthly = groupRows.filter((row) => row.fee_type !== "PER_SESSION");
+    // Mapel paket (bayar di awal) tidak ikut tagihan bulanan — ditagih per paket.
+    const privateMonthly = privateRows.filter((row) => row.fee_type !== "PER_SESSION" && row.billing_timing !== "PREPAID");
+    const privatePackage = privateRows.filter((row) => row.billing_timing === "PREPAID");
+    const groupMonthly = groupRows.filter((row) => row.fee_type !== "PER_SESSION" && row.billing_timing !== "PREPAID");
+    const groupPackage = groupRows.filter((row) => row.billing_timing === "PREPAID");
     const plan = s.pricing_plan_id ? planById.get(s.pricing_plan_id) ?? null : null;
     const billingType = plan?.billing_type ?? s.fee_type ?? "MONTHLY";
 
     // Mapel/kelas per sesi tidak ditagih di jalur bulanan (ditagih dari absensi).
     if (hasRegistration ? privateMonthly.length === 0 && groupMonthly.length === 0 : billingType === "PER_SESSION") {
-      skipped.perSession.push({ student: s.name, reason: "tarif per sesi" });
+      skipped.perSession.push({
+        student: s.name,
+        reason: privatePackage.length || groupPackage.length ? "paket pertemuan" : "tarif per sesi",
+      });
       continue;
     }
 
@@ -260,6 +269,16 @@ export function buildPerSessionDrafts(
 
 export type AttendanceChargeRow = { id: string; student_id: string; subject: string | null; charge_amount?: number | null };
 
+const normalizedSubject = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
+
+/** Mapel yang dibayar sebagai paket tidak ditagih per sesi lagi. */
+export function isPackageSubject(rows: SubjectFeeRow[] | undefined | null, subject: string | null | undefined) {
+  const key = normalizedSubject(subject);
+  return (rows ?? []).some(
+    (row) => row.billing_timing === "PREPAID" && normalizedSubject(row.subject) === key
+  );
+}
+
 /**
  * Tagihan per sesi dari absensi, dihitung PER MAPEL (Fase F).
  * Mapel bulanan tidak ikut ditagih di sini, jadi satu siswa boleh punya
@@ -283,6 +302,8 @@ export function buildPerSessionDraftsBySubject(
   for (const row of rows) {
     const student = studentById.get(row.student_id);
     if (!student) continue;
+    // Mapel paket: pertemuan memotong kuota paket, bukan jadi tagihan sesi baru.
+    if (isPackageSubject(enrollments.get(student.id), row.subject)) continue;
     const stored = Math.max(Math.round(Number(row.charge_amount) || 0), 0);
     const unit = stored > 0
       ? { isPerSession: true, unitAmount: stored }
@@ -350,4 +371,81 @@ export function mergePerSessionIntoMonthly(monthly: MonthlyDraft[], perSession: 
     target.description += ` + ${draft.quantity} sesi ${formatRupiah(add)}`;
   }
   return remaining;
+}
+
+// ---------------------------------------------------------------------------
+// Paket pertemuan (bayar di awal, PREPAID).
+// Satu paket = satu tagihan berisi `quantity` pertemuan × tarif per pertemuan.
+// ---------------------------------------------------------------------------
+
+export type PackageDraft = {
+  student_id: string;
+  student_name: string;
+  subject: string;
+  quota: number;
+  unit_amount: number;
+  amount: number;
+  description: string;
+};
+
+/** Kunci pencarian paket per siswa + mapel (mapel disamakan tanpa beda huruf besar). */
+export function packageKey(studentId: string, subject: string | null | undefined) {
+  return `${studentId}|${normalizedSubject(subject)}`;
+}
+
+/**
+ * Putuskan paket mana yang perlu diterbitkan:
+ *   - belum ada paket / paket lama habis & lunas -> terbitkan paket baru
+ *   - paket masih tersisa atau belum lunas        -> lewati dengan alasan
+ *
+ * `packagesByKey` berisi semua tagihan PACKAGE per siswa+mapel (urut bebas),
+ * `usedByFee` = jumlah pertemuan yang sudah memotong tiap paket.
+ */
+export function buildPackageDrafts(
+  students: StudentRow[],
+  enrollments: Map<string, SubjectFeeRow[]>,
+  packagesByKey: Map<string, PackageFeeRow[]>,
+  usedByFee: Map<string, number>
+) {
+  const drafts: PackageDraft[] = [];
+  const skipped: DraftNote[] = [];
+
+  for (const student of students) {
+    for (const row of enrollments.get(student.id) ?? []) {
+      if (row.billing_timing !== "PREPAID") continue;
+      const subject = (row.subject ?? "").trim();
+      if (!subject) continue;
+
+      const quota = normalizePackageSessions(row.package_sessions ?? 8);
+      const unitAmount = Math.max(Math.round(Number(row.fee_amount) || 0), 0);
+      const history = (packagesByKey.get(packageKey(student.id, subject)) ?? [])
+        .slice()
+        .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
+      const latest = history[history.length - 1] ?? null;
+      const used = latest ? usedByFee.get(latest.id) ?? 0 : 0;
+      const decision = nextPackageDecision(latest, used, quota, unitAmount);
+
+      if (decision.action !== "create") {
+        skipped.push({ student: student.name, reason: `${subject}: ${decision.reason}` });
+        continue;
+      }
+
+      const gross = unitAmount * decision.quota;
+      const amount = applyDiscount(gross, student.discount_amount);
+      let description = `Paket ${subject} — ${decision.quota} pertemuan × ${formatRupiah(unitAmount)}`;
+      if (amount !== gross) description += ` · potongan ${formatRupiah(gross - amount)}`;
+
+      drafts.push({
+        student_id: student.id,
+        student_name: student.name,
+        subject,
+        quota: decision.quota,
+        unit_amount: unitAmount,
+        amount,
+        description,
+      });
+    }
+  }
+
+  return { drafts, skipped };
 }

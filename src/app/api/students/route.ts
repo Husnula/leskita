@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher, type AdminClient } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
+import { normalizeBillingTiming, normalizePackageSessions } from "@/lib/billing";
 import {
   generateAccessCode,
   normalizeClassLevel,
@@ -21,7 +22,7 @@ type TenantRow = {
   plan: { name: string; student_limit: number } | null;
 };
 
-type SubjectPayload = StudentSubjectInput & { subject: string; pricing_plan_id: string | null; fee_type: string; fee_amount: number };
+type SubjectPayload = StudentSubjectInput & { subject: string; pricing_plan_id: string | null; fee_type: string; fee_amount: number; billing_timing: string; package_sessions: number };
 
 // Kolom/tabel dari migrasi 010–015 bisa belum ada di database lama. Jangan sampai
 // penyimpanan siswa gagal total hanya karena fitur baru belum dimigrasi.
@@ -40,6 +41,8 @@ function parseSubjects(body: Record<string, unknown>): SubjectPayload[] {
         pricing_plan_id: row.pricing_plan_id ? String(row.pricing_plan_id) : null,
         fee_type: row.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY",
         fee_amount: Math.max(Number(row.fee_amount) || 0, 0),
+        billing_timing: normalizeBillingTiming(row.billing_timing),
+        package_sessions: normalizePackageSessions(row.package_sessions),
       }))
     : (() => {
         // Payload lama (satu mapel) tetap diterima.
@@ -50,10 +53,17 @@ function parseSubjects(body: Record<string, unknown>): SubjectPayload[] {
               pricing_plan_id: body.pricing_plan_id ? String(body.pricing_plan_id) : null,
               fee_type: body.fee_type === "PER_SESSION" ? "PER_SESSION" : "MONTHLY",
               fee_amount: Math.max(Number(body.fee_amount) || 0, 0),
+              billing_timing: "ARREAR",
+              package_sessions: 8,
             }]
           : [];
       })();
   return rows.filter((row) => row.subject.length > 0);
+}
+
+function isMissingBillingColumns(error: { message?: string } | null) {
+  if (!error) return false;
+  return (error.message ?? "").includes("billing_timing") || (error.message ?? "").includes("package_sessions");
 }
 
 /** Tarif katalog harus milik tenant ini — id asing/asing di-null-kan, bukan dipercaya. */
@@ -115,10 +125,28 @@ async function saveSubjects(db: AdminClient, tenantId: string, studentId: string
     pricing_plan_id: row.pricing_plan_id,
     fee_type: row.fee_type,
     fee_amount: row.fee_amount,
+    billing_timing: row.billing_timing,
+    package_sessions: row.package_sessions,
     status: "ACTIVE",
   }));
   const { error } = await db.from("student_subjects").insert(rows);
-  return !isMissingSubjectsTable(error) ? error : null;
+  if (isMissingSubjectsTable(error)) return null;
+  if (isMissingBillingColumns(error)) {
+    // Migrasi 019 belum jalan: simpan mapel tanpa mode bayar.
+    const legacy = await db.from("student_subjects").insert(
+      rows.map((row) => ({
+        tenant_id: row.tenant_id,
+        student_id: row.student_id,
+        subject: row.subject,
+        pricing_plan_id: row.pricing_plan_id,
+        fee_type: row.fee_type,
+        fee_amount: row.fee_amount,
+        status: row.status,
+      }))
+    );
+    return legacy.error ?? null;
+  }
+  return error ?? null;
 }
 
 /** Sinkronkan mapel saat edit: yang hilang di-nonaktifkan, bukan dihapus (jejak tagihan aman). */
@@ -143,11 +171,27 @@ async function syncSubjects(db: AdminClient, tenantId: string, studentId: string
       pricing_plan_id: row.pricing_plan_id,
       fee_type: row.fee_type,
       fee_amount: row.fee_amount,
+      billing_timing: row.billing_timing,
+      package_sessions: row.package_sessions,
       status: "ACTIVE",
     };
-    const { error } = current
-      ? await db.from("student_subjects").update(payload).eq("id", current.id)
-      : await db.from("student_subjects").insert({ ...payload, tenant_id: tenantId, student_id: studentId });
+    const write = async (data: Record<string, unknown>) => current
+      ? db.from("student_subjects").update(data as never).eq("id", current.id)
+      : db.from("student_subjects").insert({ ...data, tenant_id: tenantId, student_id: studentId } as never);
+
+    const { error } = await write(payload);
+    if (isMissingBillingColumns(error)) {
+      const legacy = {
+        subject: row.subject,
+        pricing_plan_id: row.pricing_plan_id,
+        fee_type: row.fee_type,
+        fee_amount: row.fee_amount,
+        status: "ACTIVE",
+      };
+      const retry = await write(legacy);
+      if (retry.error) return retry.error;
+      continue;
+    }
     if (error) return error;
   }
 

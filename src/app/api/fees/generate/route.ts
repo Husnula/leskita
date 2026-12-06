@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
 import { generateInvoiceNo } from "@/lib/format";
-import { buildMonthlyDrafts, buildPerSessionDraftsBySubject, mergePerSessionIntoMonthly, type ClassFeeRow, type PlanRow, type StudentRow } from "@/lib/fees";
+import { buildMonthlyDrafts, buildPackageDrafts, buildPerSessionDraftsBySubject, mergePerSessionIntoMonthly, packageKey, type ClassFeeRow, type PlanRow, type StudentRow } from "@/lib/fees";
 import { formatRupiah } from "@/lib/format";
+import type { PackageFeeRow } from "@/lib/billing";
 import type { SubjectFeeRow } from "@/lib/students";
 
 export const runtime = "edge";
@@ -87,14 +88,28 @@ export async function POST(request: Request) {
     // Kalau migrasi 015 belum jalan, peta kosong dan tarif jatuh ke snapshot siswa.
     const enrollmentsByStudent = new Map<string, SubjectFeeRow[]>();
     const enrollmentPlanIds = new Set<string>();
-    const { data: enrollmentRows, error: enrollmentError } = await supabaseAdmin
+    const enrollmentSelect = "student_id, subject, pricing_plan_id, fee_type, fee_amount, billing_timing, package_sessions";
+    let { data: enrollmentRows, error: enrollmentError } = await supabaseAdmin
       .from("student_subjects")
-      .select("student_id, subject, pricing_plan_id, fee_type, fee_amount")
+      .select(enrollmentSelect)
       .eq("tenant_id", profile.tenant_id)
       .eq("status", "ACTIVE") as {
       data: (SubjectFeeRow & { student_id: string })[] | null;
       error: { message: string } | null;
     };
+    if (enrollmentError && /billing_timing|package_sessions/.test(enrollmentError.message)) {
+      // Migrasi 019 belum jalan: mode bayar paket tidak tersedia.
+      const retry = await supabaseAdmin
+        .from("student_subjects")
+        .select("student_id, subject, pricing_plan_id, fee_type, fee_amount")
+        .eq("tenant_id", profile.tenant_id)
+        .eq("status", "ACTIVE") as {
+        data: (SubjectFeeRow & { student_id: string })[] | null;
+        error: { message: string } | null;
+      };
+      enrollmentRows = retry.data;
+      enrollmentError = retry.error;
+    }
     if (!enrollmentError) {
       for (const row of enrollmentRows ?? []) {
         const list = enrollmentsByStudent.get(row.student_id) ?? [];
@@ -107,20 +122,29 @@ export async function POST(request: Request) {
     // Kelas grup: tarif per peserta (class_members) ikut ditagihkan bulanan.
     // Tanpa ini, Tono yang ikut "Kelas Fokus TKA" tidak pernah ditagih kelasnya.
     const classFeesByStudent = new Map<string, ClassFeeRow[]>();
-    const { data: memberRows } = await supabaseAdmin
-      .from("class_members")
-      .select("student_id, fee_type, fee_amount, class_id, classes!inner(name, subject, default_fee_amount, status)")
-      .eq("tenant_id", profile.tenant_id)
-      .eq("status", "ACTIVE") as {
-      data: {
-        student_id: string;
-        fee_type: string | null;
-        fee_amount: number | null;
-        class_id: string;
-        classes: { name: string; subject: string; default_fee_amount: number | null; status: string } | null;
-      }[] | null;
+    const memberSelect = "student_id, fee_type, fee_amount, billing_timing, package_sessions, class_id, classes!inner(name, subject, default_fee_amount, status)";
+    type MemberRow = {
+      student_id: string;
+      fee_type: string | null;
+      fee_amount: number | null;
+      billing_timing?: string | null;
+      package_sessions?: number | null;
+      class_id: string;
+      classes: { name: string; subject: string; default_fee_amount: number | null; status: string } | null;
     };
-    for (const row of memberRows ?? []) {
+    let memberResult = await supabaseAdmin
+      .from("class_members")
+      .select(memberSelect)
+      .eq("tenant_id", profile.tenant_id)
+      .eq("status", "ACTIVE") as { data: MemberRow[] | null; error: { message: string } | null };
+    if (memberResult.error && /billing_timing|package_sessions/.test(memberResult.error.message)) {
+      memberResult = await supabaseAdmin
+        .from("class_members")
+        .select("student_id, fee_type, fee_amount, class_id, classes!inner(name, subject, default_fee_amount, status)")
+        .eq("tenant_id", profile.tenant_id)
+        .eq("status", "ACTIVE") as { data: MemberRow[] | null; error: { message: string } | null };
+    }
+    for (const row of memberResult.data ?? []) {
       if (!row.classes || row.classes.status !== "ACTIVE") continue;
       const list = classFeesByStudent.get(row.student_id) ?? [];
       list.push({
@@ -130,6 +154,8 @@ export async function POST(request: Request) {
         fee_type: row.fee_type,
         // Tarif peserta kosong → pakai tarif default kelas.
         fee_amount: Number(row.fee_amount) || Number(row.classes.default_fee_amount) || 0,
+        billing_timing: row.billing_timing ?? "ARREAR",
+        package_sessions: row.package_sessions ?? 8,
       });
       classFeesByStudent.set(row.student_id, list);
     }
@@ -166,12 +192,18 @@ export async function POST(request: Request) {
       .eq("tenant_id", profile.tenant_id)
       .maybeSingle() as { data: { default_due_day: number | null; prorate_first_month: boolean | null } | null };
 
+    // Tagihan paket tidak menghalangi tagihan bulanan periode yang sama.
     const { data: existingFees } = await supabaseAdmin
       .from("fees")
-      .select("student_id")
+      .select("student_id, charge_mode")
       .eq("tenant_id", profile.tenant_id)
-      .eq("period", period) as { data: { student_id: string }[] | null };
-    const existingIds = new Set((existingFees ?? []).map((f) => f.student_id));
+      .eq("period", period) as { data: { student_id: string | null; charge_mode: string | null }[] | null };
+    const existingIds = new Set(
+      (existingFees ?? [])
+        .filter((fee) => (fee.charge_mode ?? "MONTHLY") !== "PACKAGE")
+        .map((fee) => fee.student_id)
+        .filter((id): id is string => Boolean(id))
+    );
     const { data: linked, error: linkReadError } = await supabaseAdmin.from("fee_student_link").select("student_id, fees!inner(tenant_id, period)").eq("fees.tenant_id", profile.tenant_id).eq("fees.period", period) as { data: { student_id: string }[] | null; error: { message: string } | null };
     if (linkReadError) throw linkReadError;
     for (const row of linked ?? []) existingIds.add(row.student_id);
@@ -197,6 +229,117 @@ export async function POST(request: Request) {
     let perSessionUnits = 0;
     let perSessionStudents = 0;
 
+    // --- Paket pertemuan (PREPAID): satu tagihan untuk N pertemuan ---
+    // Kuota memakai fees.quantity; pemakaian ditandai di attendance.fee_id.
+    const prepaidStudentIds = new Set<string>();
+    const packageEnrollments = new Map<string, SubjectFeeRow[]>();
+    for (const [studentId, rows] of enrollmentsByStudent) {
+      const prepaid = rows.filter((row) => row.billing_timing === "PREPAID");
+      if (!prepaid.length) continue;
+      prepaidStudentIds.add(studentId);
+      packageEnrollments.set(studentId, prepaid);
+    }
+    // Peserta kelas grup juga bisa memakai paket (mapel = mapel kelas).
+    for (const [studentId, rows] of classFeesByStudent) {
+      for (const row of rows) {
+        const subject = (row.subject ?? "").trim();
+        if (row.billing_timing !== "PREPAID" || !subject) continue;
+        const list = packageEnrollments.get(studentId) ?? [];
+        const exists = list.some((item) => (item.subject ?? "").trim().toLowerCase() === subject.toLowerCase());
+        if (!exists) {
+          list.push({
+            subject,
+            fee_type: "PER_SESSION",
+            fee_amount: row.fee_amount ?? 0,
+            billing_timing: "PREPAID",
+            package_sessions: row.package_sessions ?? 8,
+          });
+          packageEnrollments.set(studentId, list);
+        }
+        prepaidStudentIds.add(studentId);
+      }
+    }
+    const prepaidCount = Array.from(packageEnrollments.values()).reduce((sum, rows) => sum + rows.length, 0);
+
+    const packagesByKey = new Map<string, PackageFeeRow[]>();
+    const usedByFee = new Map<string, number>();
+    let packageReady = true;
+    if (prepaidCount > 0) {
+      type PackageRow = PackageFeeRow & { student_id: string };
+      const selectPackage = "id, student_id, subject, quantity, status, created_at";
+      let packageRows: PackageRow[] = [];
+      let packageError: { message: string } | null = null;
+      {
+        const result = await supabaseAdmin
+          .from("fees")
+          .select(selectPackage)
+          .eq("tenant_id", profile.tenant_id)
+          .eq("charge_mode", "PACKAGE") as { data: PackageRow[] | null; error: { message: string } | null };
+        packageRows = result.data ?? [];
+        packageError = result.error;
+      }
+      if (packageError && packageError.message.includes("subject")) {
+        // Migrasi 020 belum jalan: tanpa kolom mapel, paket tidak bisa dicocokkan.
+        packageReady = false;
+      } else if (packageError) {
+        throw packageError;
+      }
+
+      if (packageReady) {
+        for (const row of packageRows) {
+          const key = packageKey(row.student_id, row.subject);
+          const list = packagesByKey.get(key) ?? [];
+          list.push(row);
+          packagesByKey.set(key, list);
+        }
+
+        const packageIds = packageRows.map((row) => row.id);
+        if (packageIds.length) {
+          const { data: linkedRows } = await supabaseAdmin
+            .from("attendance")
+            .select("fee_id")
+            .in("fee_id", packageIds) as { data: { fee_id: string | null }[] | null };
+          for (const row of linkedRows ?? []) {
+            if (!row.fee_id) continue;
+            usedByFee.set(row.fee_id, (usedByFee.get(row.fee_id) ?? 0) + 1);
+          }
+        }
+
+        // Absensi lama yang belum terhubung paket ditautkan dulu supaya kuota akurat
+        // dan tidak ikut ditagih per sesi.
+        if (packageIds.length && prepaidStudentIds.size) {
+          const { data: unlinked } = await supabaseAdmin
+            .from("attendance")
+            .select("id, student_id, sessions!inner(start_at, subject)")
+            .eq("tenant_id", profile.tenant_id)
+            .eq("billable", true)
+            .is("fee_id", null)
+            .in("student_id", Array.from(prepaidStudentIds))
+            .order("created_at") as {
+            data: { id: string; student_id: string; sessions: { start_at: string | null; subject: string | null } | null }[] | null;
+          };
+          const updates: { id: string; fee_id: string }[] = [];
+          const remaining = new Map(packageRows.map((row) => [row.id, Math.max(Number(row.quantity) || 0, 0) - (usedByFee.get(row.id) ?? 0)]));
+          for (const row of unlinked ?? []) {
+            const key = packageKey(row.student_id, row.sessions?.subject);
+            const startAt = row.sessions?.start_at ?? "";
+            // Paket hanya menanggung pertemuan yang berlangsung setelah paket terbit.
+            const target = (packagesByKey.get(key) ?? [])
+              .slice()
+              .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""))
+              .find((pkg) => (remaining.get(pkg.id) ?? 0) > 0 && (!pkg.created_at || !startAt || startAt >= pkg.created_at));
+            if (!target) continue;
+            remaining.set(target.id, (remaining.get(target.id) ?? 0) - 1);
+            usedByFee.set(target.id, (usedByFee.get(target.id) ?? 0) + 1);
+            updates.push({ id: row.id, fee_id: target.id });
+          }
+          for (const update of updates) {
+            await supabaseAdmin.from("attendance").update({ fee_id: update.fee_id } as never).eq("id", update.id);
+          }
+        }
+      }
+    }
+
     const { startIso, endIso } = monthBounds(period);
     const { data: attendanceRows, error: attendanceError } = await supabaseAdmin
       .from("attendance")
@@ -217,9 +360,18 @@ export async function POST(request: Request) {
         throw attendanceError;
       }
     } else {
+      // Mapel/kelas paket tidak boleh ditagih per sesi lagi.
+      const perSessionEnrollments = new Map(enrollmentsByStudent);
+      for (const [studentId, rows] of packageEnrollments) {
+        const base = perSessionEnrollments.get(studentId) ?? [];
+        const extra = rows.filter(
+          (row) => !base.some((item) => (item.subject ?? "").trim().toLowerCase() === (row.subject ?? "").trim().toLowerCase())
+        );
+        if (extra.length) perSessionEnrollments.set(studentId, [...base, ...extra]);
+      }
       const built = buildPerSessionDraftsBySubject(
         activeStudents,
-        enrollmentsByStudent,
+        perSessionEnrollments,
         (attendanceRows ?? []).map((row) => ({
           id: row.id,
           student_id: row.student_id,
@@ -249,11 +401,17 @@ export async function POST(request: Request) {
     perSessionUnits = perSessionDrafts.reduce((sum, d) => sum + d.quantity, 0);
     perSessionStudents = perSessionDrafts.length + mergedAttendanceIds.size;
 
-    if (monthly.drafts.length === 0 && perSessionDrafts.length === 0) {
+    // Paket pertemuan baru: hanya kalau kuota lama sudah habis & lunas.
+    const packages = packageReady
+      ? buildPackageDrafts(activeStudents, packageEnrollments, packagesByKey, usedByFee)
+      : { drafts: [], skipped: [] };
+
+    if (monthly.drafts.length === 0 && perSessionDrafts.length === 0 && packages.drafts.length === 0) {
       return NextResponse.json({
         success: true, created: 0, total: 0,
         skipped: monthly.skipped,
         perSession: { ready: perSessionReady, students: 0, units: 0, mergedUnits: 0, mergedTotal: 0, skipped: perSessionSkipped },
+        package: { ready: packageReady, created: 0, quota: 0, total: 0, skipped: packages.skipped },
         message: "Tidak ada tagihan baru untuk periode ini.",
       });
     }
@@ -419,9 +577,58 @@ export async function POST(request: Request) {
       }
     }
 
+    // --- Paket pertemuan baru (bayar di awal) ---
+    let packageCreated = 0;
+    let packageQuota = 0;
+    let packageTotal = 0;
+    if (packages.drafts.length > 0) {
+      const payload = packages.drafts.map((draft) => ({
+        tenant_id: profile.tenant_id,
+        student_id: draft.student_id,
+        period,
+        description: draft.description,
+        amount: draft.amount,
+        quantity: draft.quota,
+        unit_amount: draft.unit_amount,
+        due_date: dueDate,
+        status: "UNPAID",
+        source_type: "AUTOMATIC",
+        calculation_status: "FINAL",
+        invoice_no: generateInvoiceNo(),
+        charge_mode: "PACKAGE",
+        subject: draft.subject,
+      }));
+      const { error } = await supabaseAdmin.from("fees").insert(payload as never);
+      if (error && error.message.includes("subject")) {
+        // Migrasi 020 belum jalan: paket tetap terbit tanpa mapel.
+        const legacy = payload.map((row) => ({
+          tenant_id: row.tenant_id,
+          student_id: row.student_id,
+          period: row.period,
+          description: row.description,
+          amount: row.amount,
+          quantity: row.quantity,
+          unit_amount: row.unit_amount,
+          due_date: row.due_date,
+          status: row.status,
+          source_type: row.source_type,
+          calculation_status: row.calculation_status,
+          invoice_no: row.invoice_no,
+          charge_mode: row.charge_mode,
+        }));
+        const retry = await supabaseAdmin.from("fees").insert(legacy as never);
+        if (retry.error) throw retry.error;
+      } else if (error) {
+        throw error;
+      }
+      packageCreated = packages.drafts.length;
+      packageQuota = packages.drafts.reduce((sum, draft) => sum + draft.quota, 0);
+      packageTotal = packages.drafts.reduce((sum, draft) => sum + draft.amount, 0);
+    }
+
     return NextResponse.json({
       success: true,
-      created: monthlyCreated + perSessionCreated,
+      created: monthlyCreated + perSessionCreated + packageCreated,
       monthlyCreated,
       monthlyTotal,
       perSession: {
@@ -434,11 +641,18 @@ export async function POST(request: Request) {
         mergedTotal,
         skipped: perSessionSkipped,
       },
-      total: monthlyTotal + perSessionTotal,
+      package: {
+        ready: packageReady,
+        created: packageCreated,
+        quota: packageQuota,
+        total: packageTotal,
+        skipped: packages.skipped,
+      },
+      total: monthlyTotal + perSessionTotal + packageTotal,
       period,
       dueDate,
       skipped: monthly.skipped,
-      message: `${monthlyCreated + perSessionCreated} tagihan dibuat.`,
+      message: `${monthlyCreated + perSessionCreated + packageCreated} tagihan dibuat.`,
     });
   } catch (error: unknown) {
     return NextResponse.json(
