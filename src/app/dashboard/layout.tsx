@@ -4,6 +4,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import { CommandPalette } from "@/components/CommandPalette";
+import { PwaInstallButton } from "@/components/PwaProvider";
 import { WHATSAPP_URL } from "@/lib/constants";
 import { getSubscriptionInfo, getQuotaInfo, formatSubscriptionDate, formatDaysLeft, type SubscriptionInfo } from "@/lib/subscription";
 import dayjs from "dayjs";
@@ -261,6 +262,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </Link>
             )}
             <Link href="/ortu" className="hidden md:flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"><i className="ti ti-users" />Portal Orang Tua</Link>
+            <PwaInstallButton variant="icon" />
             <div className="relative">
               <button onClick={()=>setNotifOpen(v=>!v)} className="w-10 h-10 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 relative"><i className="ti ti-bell text-[22px]" />{notifCount > 0 && <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-danger-500 border-2 border-white rounded-full" />}</button>
               {notifOpen && (

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { WHATSAPP_URL } from "@/lib/constants";
+import { PwaInstallButton } from "@/components/PwaProvider";
 
 const navItems = [
   { href: "#fitur", label: "Fitur" },
@@ -29,6 +30,7 @@ export function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <PwaInstallButton variant="pill" className="hidden sm:inline-flex" />
           <Link
             href="/ortu"
             className="hidden rounded-xl px-3 py-2 text-sm font-semibold text-slate-600 transition-colors hover:text-brand-700 md:block"

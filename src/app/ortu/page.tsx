@@ -8,6 +8,7 @@ import { BillsTab } from "@/components/parent/BillsTab";
 import { ReportsTab } from "@/components/parent/ReportsTab";
 import { ScheduleTab } from "@/components/parent/ScheduleTab";
 import { AccountTab } from "@/components/parent/AccountTab";
+import { PwaInstallButton } from "@/components/PwaProvider";
 
 type Tab = "home" | "bills" | "reports" | "schedule" | "account";
 
@@ -169,6 +170,7 @@ export default function ParentPortal() {
             <p className="text-[9px] font-bold uppercase tracking-wider text-slate-400 leading-none">Portal Orang Tua</p>
             <p className="text-sm font-bold text-slate-800 truncate leading-tight mt-0.5">{data.student.workspaceName || "LesKita"}</p>
           </div>
+          <PwaInstallButton variant="icon" />
           <button
             type="button"
             onClick={refresh}

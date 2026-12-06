@@ -1,7 +1,15 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { UiFeedbackProvider } from "@/components/UiFeedback";
+import { PwaProvider } from "@/components/PwaProvider";
+
+export const viewport: Viewport = {
+  themeColor: "#16a34a",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://leskita.web.id"),
@@ -13,6 +21,11 @@ export const metadata: Metadata = {
     "Aplikasi manajemen les untuk guru privat: jadwal, absensi, tagihan otomatis, invoice PDF, laporan belajar, dan portal orang tua dalam satu dashboard. Coba gratis 7 hari.",
   applicationName: "LesKita",
   manifest: "/site.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "LesKita",
+  },
   openGraph: {
     type: "website",
     siteName: "LesKita",
@@ -35,7 +48,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css" /></head>
       <body className="antialiased font-sans bg-surface text-ink">
         <ErrorBoundary>
-          <UiFeedbackProvider>{children}</UiFeedbackProvider>
+          <UiFeedbackProvider>
+            <PwaProvider>{children}</PwaProvider>
+          </UiFeedbackProvider>
         </ErrorBoundary>
       </body>
     </html>
