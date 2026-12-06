@@ -7,13 +7,14 @@ import { logger } from "@/lib/logger";
 import { useFeedback } from "@/components/UiFeedback";
 import { getSubscriptionInfo, getQuotaInfo, type QuotaInfo } from "@/lib/subscription";
 import { WHATSAPP_URL } from "@/lib/constants";
+import { buildAccessCodeMessage, buildWaLink } from "@/lib/whatsapp";
 import { formatRupiah } from "@/lib/format";
 import { type PricingPlan } from "@/lib/pricing";
 import {
   LEVELS, LEVEL_LABEL, classLevelsFor, formatJenjang, normalizeClassLevel,
   summarizeFeeLabel, validateStudentAcademic, validateStudentSubjects, type StudentSubjectInput,
 } from "@/lib/students";
-type Student = { id: string; name: string; grade: string | null; education_level: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; family_id?: string | null; start_date?: string | null; status: string; created_at: string | null; };
+type Student = { id: string; name: string; grade: string | null; education_level: string | null; subject: string; parent_name: string; parent_email: string; phone: string | null; parent_phone: string | null; fee_amount: number; fee_type?: string | null; pricing_plan_id?: string | null; discount_amount?: number | null; family_id?: string | null; start_date?: string | null; status: string; created_at: string | null; access_code?: string | null; };
 type Enrollment = { id?: string; subject: string; pricing_plan_id: string | null; fee_type: string; fee_amount: number; status?: string };
 type SubjectRow = { subject: string; pricing_plan_id: string; fee_type: string; fee_amount: number };
 const emptySubject = (fee = 0): SubjectRow => ({ subject: "", pricing_plan_id: "", fee_type: "MONTHLY", fee_amount: fee });
@@ -262,6 +263,25 @@ export default function StudentsPage() {
     if (error) return toast(error.message, "error");
     fetchData();
   };
+  const copyAccessCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("Kode portal disalin.", "success");
+    } catch {
+      toast(`Gagal menyalin. Salin manual: ${code}`, "error");
+    }
+  };
+  const shareAccessCode = (s: Student) => {
+    const phone = s.phone || s.parent_phone || "";
+    if (!s.access_code || !phone) return;
+    const message = buildAccessCodeMessage({
+      student: s.name,
+      parent: s.parent_name,
+      code: s.access_code,
+      portalUrl: `${window.location.origin}/ortu`,
+    });
+    window.open(buildWaLink(phone, message), "_blank", "noopener,noreferrer");
+  };
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -346,7 +366,7 @@ export default function StudentsPage() {
                 const fee = summarizeFeeLabel(enrollments);
                 return (
                 <tr key={s.id} className="hover:bg-slate-50/80 transition-colors group">
-                  <td className="px-6 py-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center text-brand-700 font-bold text-sm shadow-inner shrink-0">{s.name.charAt(0).toUpperCase()}</div><Link href={`/dashboard/students/${s.id}`} className="text-sm font-bold text-slate-800 hover:text-brand-700">{s.name}</Link></div></td>
+                  <td className="px-6 py-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-full bg-gradient-to-br from-brand-100 to-brand-200 flex items-center justify-center text-brand-700 font-bold text-sm shadow-inner shrink-0">{s.name.charAt(0).toUpperCase()}</div><div className="min-w-0"><Link href={`/dashboard/students/${s.id}`} className="text-sm font-bold text-slate-800 hover:text-brand-700">{s.name}</Link>{s.access_code ? <button type="button" onClick={()=>copyAccessCode(s.access_code!)} title="Salin kode portal" className="mt-0.5 flex items-center gap-1 font-mono text-[11px] font-bold text-slate-400 hover:text-brand-600 transition-colors">{s.access_code}<i className="ti ti-copy text-[11px]" /></button> : <span className="mt-0.5 block text-[11px] text-warning-600">Kode portal belum aktif</span>}</div></div></td>
                   <td className="px-6 py-4">
                     <div className="flex flex-col">
                       <span className={`text-sm font-semibold ${s.education_level ? "text-slate-700" : "text-slate-400"}`}>{formatJenjang(s.education_level, s.grade)}</span>
@@ -386,7 +406,7 @@ export default function StudentsPage() {
                     </div>
                   </td>
                   <td className="px-6 py-4"><button onClick={()=>toggleStatus(s)} title="Toggle status" className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${s.status==='ACTIVE'?'bg-success-50 text-success-700':'bg-slate-100 text-slate-600'}`}>{s.status==='ACTIVE'&&<span className="w-1.5 h-1.5 rounded-full bg-success-500 shrink-0" />}{s.status==='ACTIVE'?'Aktif':'Tidak Aktif'}</button></td>
-                  <td className="px-6 py-4"><div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity"><Link href={`/dashboard/students/${s.id}`} title="Kartu siswa" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-brand-600 hover:border-brand-300 shadow-sm"><i className="ti ti-id-badge-2 text-base" /></Link><button onClick={()=>openEdit(s)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-brand-600 hover:border-brand-300 shadow-sm"><i className="ti ti-pencil text-base" /></button><button onClick={()=>handleDelete(s.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50 shadow-sm"><i className="ti ti-trash text-base" /></button></div></td>
+                  <td className="px-6 py-4"><div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity"><Link href={`/dashboard/students/${s.id}`} title="Kartu siswa" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-brand-600 hover:border-brand-300 shadow-sm"><i className="ti ti-id-badge-2 text-base" /></Link>{s.access_code && (s.phone || s.parent_phone) && <button onClick={()=>shareAccessCode(s)} title="Kirim kode portal ke WA wali" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-success-600 hover:border-success-300 shadow-sm"><i className="ti ti-brand-whatsapp text-base" /></button>}<button onClick={()=>openEdit(s)} title="Edit" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:text-brand-600 hover:border-brand-300 shadow-sm"><i className="ti ti-pencil text-base" /></button><button onClick={()=>handleDelete(s.id)} title="Hapus" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-danger-500 flex items-center justify-center hover:bg-danger-50 shadow-sm"><i className="ti ti-trash text-base" /></button></div></td>
                 </tr>
                 );
               })}

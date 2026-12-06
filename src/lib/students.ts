@@ -136,6 +136,35 @@ export function summarizeStudentFees(subjects: StudentSubjectInput[] | undefined
   };
 }
 
+// ---------------------------------------------------------------------------
+// Kode akses Portal Orang Tua (pengganti login email).
+// Satu siswa = satu kode pendek yang dibagikan guru lewat WhatsApp.
+// Tanpa 0/O dan 1/I supaya tidak tertukar saat dibaca dari pesan.
+// ---------------------------------------------------------------------------
+export const ACCESS_CODE_PREFIX = "LK-";
+export const ACCESS_CODE_LENGTH = 6;
+const ACCESS_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** Kode baru, mis. "LK-8F3K2A". */
+export function generateAccessCode() {
+  const bytes = new Uint8Array(ACCESS_CODE_LENGTH);
+  globalThis.crypto.getRandomValues(bytes);
+  let code = ACCESS_CODE_PREFIX;
+  for (const byte of bytes) code += ACCESS_CODE_ALPHABET[byte % ACCESS_CODE_ALPHABET.length];
+  return code;
+}
+
+/** "lk-8f3k2a", "LK8F3K2A", atau "8f3k2a" → "LK-8F3K2A". */
+export function normalizeAccessCode(input: unknown) {
+  const raw = String(input ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const body = raw.startsWith("LK") ? raw.slice(2) : raw;
+  return body ? ACCESS_CODE_PREFIX + body : "";
+}
+
+export function isValidAccessCode(input: unknown) {
+  return /^LK-[A-Z0-9]{6}$/.test(normalizeAccessCode(input));
+}
+
 export type SubjectFeeRow = {
   subject?: string | null;
   pricing_plan_id?: string | null;

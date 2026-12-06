@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminClient, requireTeacher, type AdminClient } from "@/lib/api-auth";
 import { getSubscriptionInfo } from "@/lib/subscription";
 import {
+  generateAccessCode,
   normalizeClassLevel,
   primarySubject,
   summarizeStudentFees,
@@ -24,7 +25,7 @@ type SubjectPayload = StudentSubjectInput & { subject: string; pricing_plan_id: 
 
 // Kolom/tabel dari migrasi 010–015 bisa belum ada di database lama. Jangan sampai
 // penyimpanan siswa gagal total hanya karena fitur baru belum dimigrasi.
-const OPTIONAL_STUDENT_COLUMNS = ["pricing_plan_id", "discount_amount", "family_id", "education_level"];
+const OPTIONAL_STUDENT_COLUMNS = ["pricing_plan_id", "discount_amount", "family_id", "education_level", "access_code"];
 
 function isMissingSubjectsTable(error: { message?: string; code?: string } | null) {
   if (!error) return false;
@@ -228,17 +229,22 @@ export async function POST(request: Request) {
       );
     }
 
-    let insertPayload: Record<string, unknown> = { ...student, tenant_id: profile.tenant_id };
+    let insertPayload: Record<string, unknown> = { ...student, tenant_id: profile.tenant_id, access_code: generateAccessCode() };
     let studentId: string | null = null;
 
-    for (let attempt = 0; attempt < OPTIONAL_STUDENT_COLUMNS.length + 1; attempt++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
       const { data, error } = await supabaseAdmin
         .from("students")
         .insert(insertPayload)
         .select("id")
-        .single() as { data: { id: string } | null; error: { message: string } | null };
+        .single() as { data: { id: string } | null; error: { message: string; code?: string } | null };
 
       if (!error && data) { studentId = data.id; break; }
+      // Kode bentrok (sangat jarang): buat kode baru lalu coba lagi.
+      if (error?.code === "23505" && error.message.includes("access_code")) {
+        insertPayload = { ...insertPayload, access_code: generateAccessCode() };
+        continue;
+      }
       const missing = error ? OPTIONAL_STUDENT_COLUMNS.find((col) => error.message.includes(col)) : undefined;
       if (!missing) throw error ?? new Error("Data siswa tidak tersimpan.");
       const nextPayload = { ...insertPayload };

@@ -7,6 +7,8 @@ import dayjs from "dayjs";
 import "dayjs/locale/id";
 import { formatRupiah } from "@/lib/format";
 import { formatJenjang } from "@/lib/students";
+import { buildAccessCodeMessage, buildWaLink } from "@/lib/whatsapp";
+import { useFeedback } from "@/components/UiFeedback";
 
 export const runtime = "edge";
 
@@ -29,6 +31,7 @@ type StudentRow = {
   fee_amount: number;
   discount_amount: number | null;
   start_date: string | null;
+  access_code: string | null;
 };
 type Enrollment = { subject: string; fee_type: string; fee_amount: number };
 type Membership = { class_id: string; fee_type: string; fee_amount: number; classes: { name: string; subject: string; default_fee_amount: number | null; status: string } | null };
@@ -39,6 +42,7 @@ type FeeRow = { id: string; period: string; amount: number; status: string; due_
 
 export default function StudentCardPage() {
   const params = useParams();
+  const { toast } = useFeedback();
   const studentId = Array.isArray(params?.id) ? params.id[0] : String(params?.id ?? "");
   const [student, setStudent] = useState<StudentRow | null>(null);
   const [subjects, setSubjects] = useState<Enrollment[]>([]);
@@ -62,7 +66,7 @@ export default function StudentCardPage() {
 
     const { data: studentRow } = await supabase
       .from("students")
-      .select("id, name, nickname, education_level, grade, parent_name, parent_phone, status, subject, fee_type, fee_amount, discount_amount, start_date")
+      .select("*")
       .eq("tenant_id", profile.tenant_id)
       .eq("id", studentId)
       .maybeSingle() as { data: StudentRow | null };
@@ -166,6 +170,26 @@ export default function StudentCardPage() {
   }, [studentId, period]);
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  const copyAccessCode = async () => {
+    if (!student?.access_code) return;
+    try {
+      await navigator.clipboard.writeText(student.access_code);
+      toast("Kode portal disalin.", "success");
+    } catch {
+      toast(`Gagal menyalin. Salin manual: ${student.access_code}`, "error");
+    }
+  };
+  const shareAccessCode = () => {
+    if (!student?.access_code || !student.parent_phone) return;
+    const message = buildAccessCodeMessage({
+      student: student.name,
+      parent: student.parent_name,
+      code: student.access_code,
+      portalUrl: `${window.location.origin}/ortu`,
+    });
+    window.open(buildWaLink(student.parent_phone, message), "_blank", "noopener,noreferrer");
+  };
+
   const summary = useMemo(() => {
     const monthlySubjects = subjects.filter((s) => s.fee_type !== "PER_SESSION");
     const perSessionSubjects = subjects.filter((s) => s.fee_type === "PER_SESSION");
@@ -221,6 +245,15 @@ export default function StudentCardPage() {
                 <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${student.status === "ACTIVE" ? "bg-success-50 text-success-700" : "bg-slate-100 text-slate-600"}`}>{student.status === "ACTIVE" ? "Aktif" : "Nonaktif"}</span>
               </div>
               <p className="text-sm text-slate-500 mt-1">{formatJenjang(student.education_level, student.grade)} · Wali: {student.parent_name}{student.parent_phone ? ` · ${student.parent_phone}` : ""}</p>
+              {student.access_code && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Kode Portal</span>
+                  <button type="button" onClick={copyAccessCode} title="Salin kode portal" className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg transition-colors">{student.access_code}<i className="ti ti-copy text-xs" /></button>
+                  {student.parent_phone && (
+                    <button type="button" onClick={shareAccessCode} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-success-700 bg-success-50 border border-success-200 hover:bg-success-100 px-2.5 py-1 rounded-lg transition-colors"><i className="ti ti-brand-whatsapp" />Kirim ke WA</button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">

@@ -14,6 +14,10 @@ export function buildFeeWaMessage(fee: { period: string; amount: number; due_dat
     payment_instructions: settings.payment_instructions ?? "",
   });
 }
+/** Pesan berisi kode Portal Orang Tua untuk dibagikan ke wali. */
+export function buildAccessCodeMessage(input: { student: string; parent: string; code: string; portalUrl: string }) {
+  return `Halo Bapak/Ibu ${input.parent}, kode Portal Orang Tua untuk ${input.student} adalah ${input.code}.\n\nBuka ${input.portalUrl} lalu masukkan kode tersebut untuk melihat tagihan, laporan, dan jadwal.\n\nTerima kasih.`;
+}
 export function buildWaLink(phone: string, message: string) {
   const digits = phone.replace(/[^0-9]/g, "");
   const normalized = digits.startsWith("0") ? "62" + digits.slice(1) : digits;

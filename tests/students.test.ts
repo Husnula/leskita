@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   classLevelsFor,
   formatJenjang,
+  generateAccessCode,
+  isValidAccessCode,
+  normalizeAccessCode,
   normalizeClassLevel,
   primarySubject,
   subjectUnitPrice,
@@ -10,6 +13,29 @@ import {
   validateStudentAcademic,
   validateStudentSubjects,
 } from "../src/lib/students";
+
+describe("kode akses portal", () => {
+  it("membuat kode format LK-XXXXXX tanpa huruf ambigu", () => {
+    const code = generateAccessCode();
+    expect(code).toMatch(/^LK-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
+    expect(generateAccessCode()).not.toBe(code);
+  });
+
+  it("menormalkan ketikan orang tua", () => {
+    expect(normalizeAccessCode("lk-8f3k2a")).toBe("LK-8F3K2A");
+    expect(normalizeAccessCode(" LK8F3K2A ")).toBe("LK-8F3K2A");
+    expect(normalizeAccessCode("8f3k2a")).toBe("LK-8F3K2A");
+    expect(normalizeAccessCode("")).toBe("");
+    expect(normalizeAccessCode(null)).toBe("");
+  });
+
+  it("menolak kode yang belum lengkap", () => {
+    expect(isValidAccessCode("LK-8F3K2A")).toBe(true);
+    expect(isValidAccessCode("8f3k2a")).toBe(true);
+    expect(isValidAccessCode("LK-ABC")).toBe(false);
+    expect(isValidAccessCode("")).toBe(false);
+  });
+});
 
 describe("classLevelsFor", () => {
   it("hanya SD/SMP/SMA yang punya kelas", () => {
