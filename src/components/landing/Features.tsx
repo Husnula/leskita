@@ -257,6 +257,7 @@ const features: { icon: string; title: string; text: string; mock: ReactNode }[]
 const extras = [
   "Privat & kelas kelompok",
   "Tampilan jadwal HP ala kalender harian",
+  "Bisa dipasang ke layar utama HP & desktop (PWA)",
   "Data murid terpisah per guru",
   "Riwayat perubahan data",
 ];

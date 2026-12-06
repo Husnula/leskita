@@ -1,7 +1,7 @@
 export const faqs = [
   {
     q: "Apakah aplikasinya perlu diinstal?",
-    a: "Tidak. LesKita berjalan di browser, baik di laptop maupun HP. Cukup buka alamatnya lalu login.",
+    a: "Tidak wajib. LesKita berjalan di browser laptop maupun HP. Jika ingin lebih praktis, guru dan orang tua juga bisa memasangnya ke layar utama (PWA) satu klik lewat tombol Pasang App.",
   },
   {
     q: "Bagaimana cara mendapatkan akun?",

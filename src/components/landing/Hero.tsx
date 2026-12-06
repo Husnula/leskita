@@ -1,7 +1,7 @@
 import { WHATSAPP_URL } from "@/lib/constants";
 
 const trustItems = [
-  "Berbasis web, tanpa instal",
+  "Bisa langsung di browser atau dipasang ke HP (PWA)",
   "Data murid Anda terpisah dari guru lain",
   "Invoice PDF & WhatsApp",
 ];
