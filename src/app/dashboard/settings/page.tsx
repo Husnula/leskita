@@ -27,7 +27,7 @@ export default function SettingsPage() {
   const [profileData, setProfileData] = useState({ name: "", avatar_url: "" });
   const [tenantData, setTenantData] = useState({ workspace_name: "" });
   const [billing, setBilling] = useState<{ sub: SubscriptionInfo; quota: QuotaInfo; planPrice: number } | null>(null);
-  const [settingsData, setSettingsData] = useState({ phone: "", payment_instructions: "", default_fee_amount: "", default_due_day: "10", whatsapp_template: "", prorate_first_month: false });
+  const [settingsData, setSettingsData] = useState({ phone: "", payment_instructions: "", default_fee_amount: "", default_due_day: "10", whatsapp_template: "", prorate_first_month: false, bank_name: "", bank_account_number: "", bank_account_name: "", payment_whatsapp: "" });
   const fetchSettings = useCallback(async () => {
     try {
       setLoading(true);
@@ -45,8 +45,8 @@ export default function SettingsPage() {
           const { count: totalStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', profile.tenant_id);
           setBilling({ sub, quota: getQuotaInfo(totalStudents ?? 0, sub.quotaLimit), planPrice: Number(profile.tenants.plan?.monthly_price) || 0 });
         }
-        const { data: ts } = await supabase.from('teacher_settings').select('*').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { phone: string | null; payment_instructions: string | null; default_fee_amount: number | null; default_due_day: number | null; whatsapp_template: string | null; prorate_first_month: boolean | null } | null };
-        if (ts) setSettingsData({ phone: ts.phone ?? "", payment_instructions: ts.payment_instructions ?? "", default_fee_amount: ts.default_fee_amount != null ? String(ts.default_fee_amount) : "", default_due_day: ts.default_due_day != null ? String(ts.default_due_day) : "10", whatsapp_template: ts.whatsapp_template ?? "", prorate_first_month: Boolean(ts.prorate_first_month) });
+        const { data: ts } = await supabase.from('teacher_settings').select('*').eq('tenant_id', profile.tenant_id).maybeSingle() as { data: { phone: string | null; payment_instructions: string | null; default_fee_amount: number | null; default_due_day: number | null; whatsapp_template: string | null; prorate_first_month: boolean | null; bank_name?: string | null; bank_account_number?: string | null; bank_account_name?: string | null; payment_whatsapp?: string | null } | null };
+        if (ts) setSettingsData({ phone: ts.phone ?? "", payment_instructions: ts.payment_instructions ?? "", default_fee_amount: ts.default_fee_amount != null ? String(ts.default_fee_amount) : "", default_due_day: ts.default_due_day != null ? String(ts.default_due_day) : "10", whatsapp_template: ts.whatsapp_template ?? "", prorate_first_month: Boolean(ts.prorate_first_month), bank_name: ts.bank_name ?? "", bank_account_number: ts.bank_account_number ?? "", bank_account_name: ts.bank_account_name ?? "", payment_whatsapp: ts.payment_whatsapp ?? "" });
       }
     } catch (e) { console.error(e); } finally { setLoading(false); }
   }, []);
@@ -89,7 +89,7 @@ export default function SettingsPage() {
         toast("Workspace diperbarui!", "success");
       }
       if (activeTab === "payment" && tenantId) {
-        const payload: Record<string, unknown> = { tenant_id: tenantId, teacher_name: profileData.name || "Guru", workspace_name: tenantData.workspace_name || "Workspace", phone: settingsData.phone || null, payment_instructions: settingsData.payment_instructions || null, default_fee_amount: settingsData.default_fee_amount ? Number(settingsData.default_fee_amount) : null, default_due_day: Number(settingsData.default_due_day) || 10, whatsapp_template: settingsData.whatsapp_template || null, prorate_first_month: Boolean(settingsData.prorate_first_month) };
+        const payload: Record<string, unknown> = { tenant_id: tenantId, teacher_name: profileData.name || "Guru", workspace_name: tenantData.workspace_name || "Workspace", phone: settingsData.phone || null, payment_instructions: settingsData.payment_instructions || null, default_fee_amount: settingsData.default_fee_amount ? Number(settingsData.default_fee_amount) : null, default_due_day: Number(settingsData.default_due_day) || 10, whatsapp_template: settingsData.whatsapp_template || null, prorate_first_month: Boolean(settingsData.prorate_first_month), bank_name: settingsData.bank_name || null, bank_account_number: settingsData.bank_account_number || null, bank_account_name: settingsData.bank_account_name || null, payment_whatsapp: settingsData.payment_whatsapp || null };
         const { data: existing } = await supabase.from('teacher_settings').select('id').eq('tenant_id', tenantId).maybeSingle() as { data: { id: string } | null };
         const write = async (data: Record<string, unknown>) => existing
           ? supabase.from('teacher_settings').update(data as never).eq('tenant_id', tenantId)
@@ -97,11 +97,19 @@ export default function SettingsPage() {
 
         const { error } = await write(payload);
         if (error) {
-          // Kolom prorate_first_month baru ada setelah migrasi 011.
-          if (!error.message.includes("prorate_first_month")) throw error;
-          if (settingsData.prorate_first_month) throw new Error("Jalankan migrasi 011_faseC_billing.sql untuk mengaktifkan prorata.");
+          // Kolom baru hanya ada setelah migrasinya dijalankan.
           const fallback = { ...payload };
-          delete fallback.prorate_first_month;
+          if (error.message.includes("prorate_first_month")) {
+            if (settingsData.prorate_first_month) throw new Error("Jalankan migrasi 011_faseC_billing.sql untuk mengaktifkan prorata.");
+            delete fallback.prorate_first_month;
+          } else if (error.message.includes("bank_") || error.message.includes("payment_whatsapp")) {
+            delete fallback.bank_name;
+            delete fallback.bank_account_number;
+            delete fallback.bank_account_name;
+            delete fallback.payment_whatsapp;
+          } else {
+            throw error;
+          }
           const retry = await write(fallback);
           if (retry.error) throw retry.error;
         }
@@ -164,6 +172,16 @@ export default function SettingsPage() {
                   <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">No. HP Guru</label><input value={settingsData.phone} onChange={e=>setSettingsData({ ...settingsData, phone: e.target.value })} className={inputClass} placeholder="0812xxxx" /></div>
                   <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Default Tarif (Rp)</label><input type="number" value={settingsData.default_fee_amount} onChange={e=>setSettingsData({ ...settingsData, default_fee_amount: e.target.value })} className={inputClass} min={0} /></div>
                   <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Jatuh Tempo Default (tgl)</label><input type="number" value={settingsData.default_due_day} onChange={e=>setSettingsData({ ...settingsData, default_due_day: e.target.value })} className={inputClass} min={1} max={28} /></div>
+                </div>
+                <div className="max-w-2xl rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:p-5">
+                  <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2"><i className="ti ti-building-bank text-brand-600" />Rekening untuk Portal Orang Tua</h4>
+                  <p className="text-xs text-slate-500 mt-1">Tampil di menu Tagihan portal wali, lengkap dengan tombol salin.</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mt-4">
+                    <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Nama Bank</label><input value={settingsData.bank_name} onChange={e=>setSettingsData({ ...settingsData, bank_name: e.target.value })} className={inputClass} placeholder="BCA / BRI / Mandiri" /></div>
+                    <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Nomor Rekening</label><input value={settingsData.bank_account_number} onChange={e=>setSettingsData({ ...settingsData, bank_account_number: e.target.value.replace(/[^0-9-]/g, "") })} className={inputClass} placeholder="1234567890" inputMode="numeric" /></div>
+                    <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">Atas Nama</label><input value={settingsData.bank_account_name} onChange={e=>setSettingsData({ ...settingsData, bank_account_name: e.target.value })} className={inputClass} placeholder="Nama pemilik rekening" /></div>
+                    <div className="flex flex-col gap-2"><label className="text-sm font-semibold text-slate-700">WhatsApp Pembayaran</label><input value={settingsData.payment_whatsapp} onChange={e=>setSettingsData({ ...settingsData, payment_whatsapp: e.target.value })} className={inputClass} placeholder="0812xxxx (opsional)" /></div>
+                  </div>
                 </div>
                 <div className="flex flex-col gap-2 max-w-2xl"><label className="text-sm font-semibold text-slate-700">Instruksi Pembayaran</label><textarea value={settingsData.payment_instructions} onChange={e=>setSettingsData({ ...settingsData, payment_instructions: e.target.value })} className={areaClass} placeholder="Transfer BCA 123..." /></div>
                 <div className="flex flex-col gap-2 max-w-2xl"><label className="text-sm font-semibold text-slate-700">Template WA Tagihan</label><textarea value={settingsData.whatsapp_template} onChange={e=>setSettingsData({ ...settingsData, whatsapp_template: e.target.value })} className={areaClass} placeholder="Halo {{parent}}, tagihan {{student}} periode {{period}} sebesar {{amount}} jatuh tempo {{due_date}}. {{payment_instructions}}" /><span className="text-[11px] text-slate-400">Placeholder: {"{{student}} {{parent}} {{period}} {{amount}} {{due_date}} {{payment_instructions}}"}</span></div>

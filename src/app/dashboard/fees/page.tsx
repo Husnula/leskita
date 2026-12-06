@@ -8,6 +8,7 @@ import 'dayjs/locale/id';
 import { pdf } from '@react-pdf/renderer';
 import { InvoiceDocument } from "@/components/InvoiceDocument";
 import { formatRupiah, generateInvoiceNo } from "@/lib/format";
+import { generateReceiptNo } from "@/lib/billing";
 import { buildFeeWaMessage, buildWaLink } from "@/lib/whatsapp";
 import { useFeedback } from "@/components/UiFeedback";
 dayjs.locale('id');
@@ -97,8 +98,27 @@ export default function FeesPage() {
     } catch (err: unknown) { logger.error("create fee", err); toast("Gagal: " + (err as Error).message, "error"); } finally { setIsSubmitting(false); }
   };
   const markAsPaid = async (id: string) => {
-    const { error } = await supabase.from('fees').update({ status: 'PAID', paid_at: new Date().toISOString() } as never).eq('id', id);
+    const fee = fees.find((f) => f.id === id);
+    if (fee?.status === 'PAID') return;
+    const now = new Date().toISOString();
+    const receiptNo = generateReceiptNo();
+    const patch: Record<string, unknown> = { status: 'PAID', paid_at: now, paid_amount: fee?.amount ?? 0, receipt_no: receiptNo };
+    const { error } = await supabase.from('fees').update(patch as never).eq('id', id);
     if (error) return toast(error.message, "error");
+    // Catat sebagai pembayaran disetujui supaya portal wali bisa mengunduh kwitansi.
+    // Abaikan kalau migrasi 019 belum jalan (tabel payments belum ada).
+    if (fee && fee.amount > 0) {
+      await supabase.from('payments').insert({
+        tenant_id: tenantId,
+        fee_id: id,
+        amount: fee.amount,
+        method: 'CASH',
+        paid_at: now,
+        status: 'APPROVED',
+        receipt_no: receiptNo,
+        note: 'Ditandai lunas oleh guru',
+      } as never);
+    }
     toast("Tagihan ditandai lunas.", "success");
     fetchData();
   };
