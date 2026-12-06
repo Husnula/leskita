@@ -57,7 +57,7 @@ export default function FeesPage() {
         setTenantId(profile.tenant_id);
         const { data: studentsData } = await supabase.from('students').select('id, name, fee_amount').eq('tenant_id', profile.tenant_id).eq('status', 'ACTIVE');
         if (studentsData) setStudents(studentsData as StudentOpt[]);
-        let query = supabase.from('fees').select('*, students(name, parent_phone)', { count: 'exact' }).eq('tenant_id', profile.tenant_id);
+        let query = supabase.from('fees').select('*, students!fees_student_id_fkey(name, parent_phone)', { count: 'exact' }).eq('tenant_id', profile.tenant_id);
         if (statusFilter !== "all") {
           if (statusFilter === "OVERDUE") query = query.neq('status','PAID').lt('due_date', dayjs().format('YYYY-MM-DD'));
           else query = query.eq('status', statusFilter);
@@ -68,7 +68,11 @@ export default function FeesPage() {
         }
         const from = (page - 1) * PAGE_SIZE;
         const to = from + PAGE_SIZE - 1;
-        const { data: feesData, count } = await query.order('created_at', { ascending: false }).range(from, to) as { data: FeeRow[] | null; count: number | null };
+        const { data: feesData, count, error: feesError } = await query.order('created_at', { ascending: false }).range(from, to) as { data: FeeRow[] | null; count: number | null; error: { message: string } | null };
+        if (feesError) {
+          logger.error("fetch fees query", feesError);
+          toast("Gagal memuat tagihan: " + feesError.message, "error");
+        }
         if (feesData) setFees(feesData as FeeRow[]);
         else setFees([]);
         setTotalCount(count ?? 0);
@@ -288,9 +292,14 @@ export default function FeesPage() {
                     </td>
                     <td className="px-6 py-4 text-sm text-slate-600">{fee.period}</td>
                     <td className={`px-6 py-4 text-sm font-medium ${overdue ? 'text-danger-600 font-bold' : 'text-slate-600'}`}>{dayjs(fee.due_date).format('DD MMM YYYY')}{overdue && <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-danger-500 text-white">OVERDUE</span>}</td>
-                    <td className="px-6 py-4 text-sm font-bold text-slate-800">{formatRupiah(fee.amount)}</td>
+                    <td className="px-6 py-4 text-sm font-bold text-slate-800">
+                      <div>{formatRupiah(fee.amount)}</div>
+                      {fee.status === 'PARTIAL' && Number(fee.paid_amount ?? 0) > 0 && (
+                        <div className="text-[11px] font-medium text-warning-700">Terbayar {formatRupiah(Number(fee.paid_amount))}</div>
+                      )}
+                    </td>
                     <td className="px-6 py-4"><span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border ${fee.status==='PAID'?'bg-success-50 text-success-700 border-success-200':fee.status==='PARTIAL'?'bg-warning-50 text-warning-700 border-warning-200':overdue?'bg-danger-50 text-danger-700 border-danger-200':'bg-slate-100 text-slate-600 border-slate-200'}`}>{fee.status==='PAID'?'Lunas':fee.status==='PARTIAL'?'Parsial':overdue?'Jatuh Tempo':'Belum Lunas'}</span></td>
-                    <td className="px-6 py-4 text-right"><div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <td className="px-6 py-4 text-right"><div className="flex justify-end gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
                       {fee.status !== 'PAID' && <button onClick={()=>markAsPaid(fee.id)} title="Tandai Lunas" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-success-500 flex items-center justify-center hover:bg-success-50"><i className="ti ti-check text-base" /></button>}
                       <button onClick={()=>{ const msg=buildWaMessage(fee); window.open(buildWaLink(fee.students?.parent_phone ?? "", msg),'_blank'); }} title="WA" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-brand-500 flex items-center justify-center hover:bg-brand-50"><i className="ti ti-brand-whatsapp text-base" /></button>
                       <button onClick={()=>downloadPDF(fee)} title="PDF" className="w-8 h-8 rounded-lg bg-white border border-slate-200 text-slate-500 flex items-center justify-center hover:bg-slate-50"><i className="ti ti-download text-base" /></button>

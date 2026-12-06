@@ -35,7 +35,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const { count: totalStudents } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId);
     const { data: recentStudents } = await supabase.from('students').select('id, name, created_at').eq('tenant_id', tenantId).order('created_at', { ascending: false }).limit(3) as { data: { id: string; name: string; created_at: string }[] | null };
     (recentStudents ?? []).forEach(s => items.push({ id: s.id, title: `Siswa baru: ${s.name}`, desc: `Daftar ${dayjs(s.created_at).format('DD MMM')}`, time: s.created_at }));
-    const { data: overdue } = await supabase.from('fees').select('id, period, due_date, amount, students(name)').eq('tenant_id', tenantId).neq('status','PAID').limit(5) as { data: { id: string; period: string; due_date: string; students: { name: string } | null }[] | null };
+    const { data: overdue } = await supabase.from('fees').select('id, period, due_date, amount, students!fees_student_id_fkey(name)').eq('tenant_id', tenantId).neq('status','PAID').limit(5) as { data: { id: string; period: string; due_date: string; students: { name: string } | null }[] | null };
     (overdue ?? []).forEach(f => {
       if (dayjs(f.due_date).isBefore(dayjs(), 'day')) items.push({ id: f.id, title: `Overdue: ${f.students?.name ?? '-'}`, desc: `Periode ${f.period} lewat jatuh tempo`, time: f.due_date });
     });

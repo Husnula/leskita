@@ -56,7 +56,7 @@ export async function GET(request: Request) {
   const { data: feeRows } = feeIds.length
     ? await supabaseAdmin
         .from("fees")
-        .select("id, period, description, amount, paid_amount, status, student_id, students(name)")
+        .select("id, period, description, amount, paid_amount, status, student_id, students!fees_student_id_fkey(name)")
         .in("id", feeIds) as {
           data: {
             id: string;
