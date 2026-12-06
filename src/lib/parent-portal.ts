@@ -70,6 +70,7 @@ export type PortalSession = {
 };
 
 export type PortalData = {
+  now: string;
   student: {
     id: string;
     name: string;
@@ -487,6 +488,7 @@ export async function loadParentPortal(
   return {
     ok: true,
     data: {
+      now: now.toISOString(),
       student: {
         id: student.id,
         name: student.name,
