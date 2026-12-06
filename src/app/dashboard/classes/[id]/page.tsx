@@ -239,7 +239,7 @@ export default function ClassCardPage() {
               <div className="divide-y divide-slate-100">
                 {members.map((m) => (
                   <div key={m.id} className="py-2.5 flex items-center justify-between gap-3">
-                    <Link href={`/dashboard/students/${m.student_id}`} className="text-sm font-semibold text-slate-800 hover:text-brand-700">{m.students?.name ?? "Siswa"}</Link>
+                    <Link prefetch={false} href={`/dashboard/students/${m.student_id}`} className="text-sm font-semibold text-slate-800 hover:text-brand-700">{m.students?.name ?? "Siswa"}</Link>
                     <span className="text-sm font-semibold text-slate-700">
                       {formatRupiah(Number(m.fee_amount) || Number(cls.default_fee_amount) || 0)}
                       <span className="text-[11px] font-medium text-slate-500"> /{m.fee_type === "PER_SESSION" ? "pertemuan" : "bulan"}</span>

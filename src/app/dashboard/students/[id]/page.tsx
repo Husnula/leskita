@@ -286,13 +286,13 @@ export default function StudentCardPage() {
               ))}
               {summary.monthlyClasses.map((m) => (
                 <div key={`mc-${m.class_id}`} className="flex items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/40 px-4 py-3">
-                  <div className="flex items-center gap-3"><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-700">Kelas</span><Link href={`/dashboard/classes/${m.class_id}`} className="text-sm font-semibold text-slate-800 hover:text-brand-700">{m.classes?.name ?? "Kelas"}</Link></div>
+                  <div className="flex items-center gap-3"><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-700">Kelas</span><Link prefetch={false} href={`/dashboard/classes/${m.class_id}`} className="text-sm font-semibold text-slate-800 hover:text-brand-700">{m.classes?.name ?? "Kelas"}</Link></div>
                   <span className="text-sm font-semibold text-slate-800">{formatRupiah(Number(m.fee_amount) || Number(m.classes?.default_fee_amount) || 0)}<span className="text-[11px] font-medium text-slate-500"> /bulan</span></span>
                 </div>
               ))}
               {summary.perSessionClasses.map((m) => (
                 <div key={`pc-${m.class_id}`} className="flex items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/40 px-4 py-3">
-                  <div className="flex items-center gap-3"><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-700">Kelas</span><Link href={`/dashboard/classes/${m.class_id}`} className="text-sm font-semibold text-slate-800 hover:text-brand-700">{m.classes?.name ?? "Kelas"}</Link></div>
+                  <div className="flex items-center gap-3"><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-100 text-brand-700">Kelas</span><Link prefetch={false} href={`/dashboard/classes/${m.class_id}`} className="text-sm font-semibold text-slate-800 hover:text-brand-700">{m.classes?.name ?? "Kelas"}</Link></div>
                   <span className="text-sm font-semibold text-slate-800">{formatRupiah(Number(m.fee_amount) || Number(m.classes?.default_fee_amount) || 0)}<span className="text-[11px] font-medium text-slate-500"> /pertemuan</span></span>
                 </div>
               ))}

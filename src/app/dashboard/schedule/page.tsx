@@ -338,50 +338,185 @@ export default function SchedulePage() {
               <button onClick={() => setTab("tetap")} className="mt-4 px-4 py-2 rounded-xl bg-brand-600 text-white text-sm font-semibold">Atur Jadwal Tetap</button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse min-w-[980px]">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/50">
-                    <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3 text-left text-[11px] font-bold uppercase text-slate-400 min-w-[170px]">Siswa / Kelas</th>
-                    {weekDays.map((day, i) => (
-                      <th key={i} className={`px-2 py-3 text-center text-[11px] font-bold uppercase ${day.isSame(dayjs(), 'day') ? 'text-brand-600' : 'text-slate-400'}`}>
-                        {DAY_SHORT[i]}<div className="text-[10px] font-semibold normal-case text-slate-400">{day.format('D MMM')}</div>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {entities.map((entity) => (
-                    <tr key={entity.key} className="hover:bg-slate-50/40">
-                      <td className="sticky left-0 z-10 bg-white px-4 py-3 align-top">
-                        <Link href={entity.kind === "class" ? `/dashboard/classes/${entity.id}` : `/dashboard/students/${entity.id}`} className="flex items-center gap-2 group">
-                          <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${entity.kind === "class" ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-slate-600"}`}>{entity.kind === "class" ? "K" : "S"}</span>
-                          <span className="text-sm font-semibold text-slate-800 group-hover:text-brand-700">{entity.name}</span>
-                        </Link>
-                      </td>
-                      {weekDays.map((day, i) => {
-                        const cell = sessionsOfEntity(sessions, entity, day);
-                        return (
-                          <td key={i} className={`px-1.5 py-2 align-top ${day.isSame(dayjs(), 'day') ? 'bg-brand-50/30' : ''}`}>
-                            <div className="space-y-1.5">
-                              {cell.map((s) => (
-                                <button key={s.id} onClick={() => openEdit(s as SessionRow)} className={`w-full text-left rounded-lg border px-2 py-1.5 transition-all ${s.status === 'DONE' ? 'bg-success-50/60 border-success-200 hover:border-success-300' : s.status === 'CANCELLED' ? 'bg-slate-50 border-slate-200 opacity-60' : 'bg-white border-slate-200 hover:border-brand-300 hover:shadow-sm'}`}>
-                                  <div className="text-[11px] font-bold text-slate-800">{dayjs(s.start_at).format('HH:mm')}</div>
-                                  <div className="text-[10px] text-slate-500 truncate">{s.subject}</div>
-                                </button>
-                              ))}
-                              <button onClick={() => openAddOn(entity, day)} className="w-full rounded-lg border border-dashed border-slate-200 py-1 text-[10px] text-slate-400 hover:border-brand-300 hover:text-brand-600">
-                                {cell.length ? "+" : "+ sesi"}
-                              </button>
+            <>
+              {/* Mobile: Google Calendar-style 7-day strip + agenda */}
+              <div className="md:hidden">
+                <div className="grid grid-cols-7 gap-1 px-3 py-3 border-b border-slate-100 bg-slate-50/50">
+                  {weekDays.map((day, i) => {
+                    const isSelected = day.isSame(selectedDate, "day");
+                    const isToday = day.isSame(dayjs(), "day");
+                    const hasSession = sessions.some((s) => dayjs(s.start_at).isSame(day, "day"));
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setSelectedDate(day)}
+                        className={`flex flex-col items-center py-2 rounded-2xl transition-colors ${
+                          isSelected
+                            ? "bg-brand-600 text-white shadow-sm"
+                            : isToday
+                              ? "bg-brand-50 text-brand-700"
+                              : "text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        <span className={`text-[10px] font-bold uppercase ${isSelected ? "text-brand-100" : "text-slate-500"}`}>
+                          {DAY_SHORT[i]}
+                        </span>
+                        <span className="text-sm font-bold mt-0.5">{day.date()}</span>
+                        <span
+                          className={`mt-1 w-1.5 h-1.5 rounded-full ${
+                            hasSession ? (isSelected ? "bg-white" : "bg-brand-500") : "bg-transparent"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm font-bold text-slate-800 capitalize">
+                      {selectedDate.format("dddd, D MMMM")}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(null);
+                        setFormData({
+                          student_id: "",
+                          class_id: "",
+                          date: selectedDate.format("YYYY-MM-DD"),
+                          start_time: "19:00",
+                          duration_minutes: 90,
+                          subject: "",
+                          location: "",
+                        });
+                        setIsModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-50 text-brand-700 text-xs font-bold hover:bg-brand-100"
+                    >
+                      <i className="ti ti-plus text-sm" />
+                      Tambah sesi
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const daySessions = sessions
+                      .filter((s) => dayjs(s.start_at).isSame(selectedDate, "day"))
+                      .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime());
+
+                    if (daySessions.length === 0) {
+                      return (
+                        <div className="py-10 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50">
+                          <i className="ti ti-calendar-off text-2xl text-slate-400" />
+                          <p className="text-sm text-slate-600 mt-1">Tidak ada jadwal di hari ini.</p>
+                        </div>
+                      );
+                    }
+
+                    return daySessions.map((s) => {
+                      const isGroup = Boolean(s.class_id);
+                      const label = s.classes?.name || s.students?.name || "-";
+                      const startTime = dayjs(s.start_at);
+                      const endTime = startTime.add(s.duration_minutes, "minute");
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => openEdit(s as SessionRow)}
+                          className={`w-full text-left flex items-center gap-3 p-3.5 rounded-2xl border transition-all ${
+                            s.status === "DONE"
+                              ? "bg-success-50/60 border-success-200"
+                              : s.status === "CANCELLED"
+                                ? "bg-slate-50 border-slate-200 opacity-60"
+                                : "bg-white border-slate-200 shadow-sm"
+                          }`}
+                        >
+                          <div className="w-12 shrink-0 text-center">
+                            <div className="text-sm font-bold text-slate-900">{startTime.format("HH:mm")}</div>
+                            <div className="text-[11px] text-slate-500">{endTime.format("HH:mm")}</div>
+                          </div>
+                          <div className="w-0.5 self-stretch rounded-full bg-brand-500/40" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                                  isGroup ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {isGroup ? "K" : "S"}
+                              </span>
+                              <span className="text-sm font-bold text-slate-900 truncate">{label}</span>
                             </div>
-                          </td>
-                        );
-                      })}
+                            <div className="text-xs text-slate-600 mt-0.5 truncate">
+                              {s.subject}
+                              {s.location ? ` · ${s.location}` : ""}
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold px-2 py-1 rounded-full shrink-0 ${
+                              s.status === "DONE"
+                                ? "bg-success-100 text-success-700"
+                                : s.status === "CANCELLED"
+                                  ? "bg-slate-200 text-slate-600"
+                                  : "bg-brand-50 text-brand-700"
+                            }`}
+                          >
+                            {s.status === "DONE" ? "Selesai" : s.status === "CANCELLED" ? "Batal" : "Jadwal"}
+                          </span>
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              {/* Desktop: 7-day matrix */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full border-collapse min-w-[980px]">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50/50">
+                      <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3 text-left text-[11px] font-bold uppercase text-slate-400 min-w-[170px]">Siswa / Kelas</th>
+                      {weekDays.map((day, i) => (
+                        <th key={i} className={`px-2 py-3 text-center text-[11px] font-bold uppercase ${day.isSame(dayjs(), 'day') ? 'text-brand-600' : 'text-slate-400'}`}>
+                          {DAY_SHORT[i]}<div className="text-[10px] font-semibold normal-case text-slate-400">{day.format('D MMM')}</div>
+                        </th>
+                      ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {entities.map((entity) => (
+                      <tr key={entity.key} className="hover:bg-slate-50/40">
+                        <td className="sticky left-0 z-10 bg-white px-4 py-3 align-top">
+                          <Link prefetch={false} href={entity.kind === "class" ? `/dashboard/classes/${entity.id}` : `/dashboard/students/${entity.id}`} className="flex items-center gap-2 group">
+                            <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${entity.kind === "class" ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-slate-600"}`}>{entity.kind === "class" ? "K" : "S"}</span>
+                            <span className="text-sm font-semibold text-slate-800 group-hover:text-brand-700">{entity.name}</span>
+                          </Link>
+                        </td>
+                        {weekDays.map((day, i) => {
+                          const cell = sessionsOfEntity(sessions, entity, day);
+                          return (
+                            <td key={i} className={`px-1.5 py-2 align-top ${day.isSame(dayjs(), 'day') ? 'bg-brand-50/30' : ''}`}>
+                              <div className="space-y-1.5">
+                                {cell.map((s) => (
+                                  <button key={s.id} onClick={() => openEdit(s as SessionRow)} className={`w-full text-left rounded-lg border px-2 py-1.5 transition-all ${s.status === 'DONE' ? 'bg-success-50/60 border-success-200 hover:border-success-300' : s.status === 'CANCELLED' ? 'bg-slate-50 border-slate-200 opacity-60' : 'bg-white border-slate-200 hover:border-brand-300 hover:shadow-sm'}`}>
+                                    <div className="text-[11px] font-bold text-slate-800">{dayjs(s.start_at).format('HH:mm')}</div>
+                                    <div className="text-[10px] text-slate-500 truncate">{s.subject}</div>
+                                  </button>
+                                ))}
+                                <button onClick={() => openAddOn(entity, day)} className="w-full rounded-lg border border-dashed border-slate-200 py-1 text-[10px] text-slate-400 hover:border-brand-300 hover:text-brand-600">
+                                  {cell.length ? "+" : "+ sesi"}
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
           <div className="px-6 py-3 border-t border-slate-100 text-[11px] text-slate-500 flex flex-wrap gap-3">
             <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-white border border-slate-300" /> Akan datang</span>
@@ -397,7 +532,7 @@ export default function SchedulePage() {
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg flex flex-col overflow-hidden">
             <div className="flex justify-between items-center px-6 py-5 border-b border-slate-100"><div><h3 className="text-lg font-bold text-slate-800">{editingId ? "Edit Sesi" : "Buat Sesi Baru"}</h3><p className="text-xs text-slate-500">{formData.date ? dayjs(formData.date).format('dddd, D MMMM YYYY') : "Pilih tanggal"}</p></div><button onClick={() => setIsModalOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 text-slate-400"><i className="ti ti-x text-xl" /></button></div>
             <form onSubmit={handleSubmit}>
-              <div className="grid grid-cols-2 gap-5 p-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5 p-6 max-h-[75vh] overflow-y-auto">
                 <FormField label="Pilih Siswa atau Kelas" required span2><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><select name="student_id" value={formData.student_id} onChange={handleInputChange} className={inputClass} required={!formData.class_id}><option value="">-- Sesi privat --</option>{students.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select><select name="class_id" value={formData.class_id} onChange={handleInputChange} className={inputClass} required={!formData.student_id}><option value="">-- Kelas kelompok --</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name} ({c.subject})</option>)}</select></div></FormField>
                 <FormField label="Mata Pelajaran" required span2>
                   {formData.class_id ? (
