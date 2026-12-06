@@ -422,13 +422,14 @@ export async function loadParentPortal(
   const classIds = Array.from(new Set((memberRows ?? []).map((row) => row.class_id)));
 
   const sessionSelect = "id, subject, start_at, status, class_id";
+  const sixMonthsAgo = new Date(Date.now() - 180 * 86_400_000).toISOString();
   const directSessions = await supabaseAdmin
     .from("sessions")
     .select(sessionSelect)
     .eq("student_id", student.id)
-    .gte("start_at", new Date(Date.now() - 30 * 86_400_000).toISOString())
+    .gte("start_at", sixMonthsAgo)
     .order("start_at", { ascending: true })
-    .limit(60) as { data: SessionRow[] | null };
+    .limit(200) as { data: SessionRow[] | null };
 
   let classSessions: SessionRow[] = [];
   if (classIds.length) {
@@ -436,9 +437,9 @@ export async function loadParentPortal(
       .from("sessions")
       .select(sessionSelect)
       .in("class_id", classIds)
-      .gte("start_at", new Date(Date.now() - 30 * 86_400_000).toISOString())
+      .gte("start_at", sixMonthsAgo)
       .order("start_at", { ascending: true })
-      .limit(60) as { data: SessionRow[] | null };
+      .limit(200) as { data: SessionRow[] | null };
     classSessions = data ?? [];
   }
 
@@ -469,7 +470,7 @@ export async function loadParentPortal(
 
   const sessions = Array.from(sessionMap.values())
     .sort((a, b) => String(a.startAt).localeCompare(String(b.startAt)))
-    .slice(0, 60);
+    .slice(0, 200);
 
   const settings = await loadSettings(supabaseAdmin, student.tenant_id);
   const bankNumber = settings?.bank_account_number?.trim() ?? "";
