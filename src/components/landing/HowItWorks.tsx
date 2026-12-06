@@ -6,13 +6,13 @@ const steps = [
   },
   {
     icon: "ti-users",
-    title: "Isi siswa & jadwal",
-    text: "Tambahkan siswa, kelas, dan jadwal rutin. Tarif dan jatuh tempo diatur sekali saja.",
+    title: "Atur tarif, siswa & jadwal",
+    text: "Simpan template tarif, tambahkan murid atau kelas kelompok, lalu pasang jadwal tetap mingguan.",
   },
   {
     icon: "ti-circle-check",
-    title: "Jalankan harian",
-    text: "Absen sesi, kirim tagihan, bagikan laporan. Semua rekap terbentuk tanpa hitung manual.",
+    title: "Absen & kirim tagihan",
+    text: "Tandai hadir selesai mengajar. Tagihan per sesi terhitung otomatis, tinggal kirim via WhatsApp atau unduh PDF.",
   },
 ];
 

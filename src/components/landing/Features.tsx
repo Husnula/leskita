@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/* ── Potongan UI kecil untuk tiap kartu fitur ───────────────────────────── */
+/* Potongan UI kecil untuk tiap kartu fitur */
 
 function Frame({ children }: { children: ReactNode }) {
   return (
@@ -30,7 +30,7 @@ function JadwalMock() {
   ];
   return (
     <Frame>
-      <MiniHeader title="Jadwal minggu ini" />
+      <MiniHeader title="Jadwal minggu ini" action="Anti bentrok" />
       <div className="grid grid-cols-5 gap-1">
         {days.map((day) => (
           <div
@@ -70,7 +70,7 @@ function AbsensiMock() {
   ];
   return (
     <Frame>
-      <MiniHeader title="Absensi · Sesi 15.30" action="Simpan" />
+      <MiniHeader title="Absensi · Sesi 15.30" action="Masuk Tagihan" />
       <div className="space-y-1.5">
         {rows.map((row) => (
           <div key={row.name} className="rounded-xl border border-slate-100 bg-white p-1.5">
@@ -102,27 +102,24 @@ function AbsensiMock() {
   );
 }
 
-function TagihanMock() {
+function TarifMock() {
   const rows = [
-    { name: "Rani", period: "Okt", amount: "Rp 450.000", paid: true },
-    { name: "Bagas", period: "Okt", amount: "Rp 600.000", paid: false },
-    { name: "Nadia", period: "Okt", amount: "Rp 450.000", paid: true },
+    { name: "Privat SMA", type: "Bulanan", amount: "Rp 400.000", note: "Per anak" },
+    { name: "Grup 3 Anak", type: "Bulanan", amount: "Rp 600.000", note: "Patungan ÷ 3" },
+    { name: "Privat SD", type: "Per sesi", amount: "Rp 75.000", note: "Otomatis dari absen" },
   ];
   return (
     <Frame>
-      <MiniHeader title="Tagihan Oktober" action="4 invoice" />
+      <MiniHeader title="Template tarif" action="Duplikat" />
       <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-100 bg-white">
         {rows.map((row) => (
           <div key={row.name} className="flex items-center gap-2 px-2 py-1.5">
             <div className="min-w-0">
               <div className="truncate text-[10px] font-semibold text-slate-700">{row.name}</div>
-              <div className="text-[8px] text-slate-600">{row.period} · jatuh tempo 10</div>
+              <div className="text-[8px] text-slate-600">{row.type} · {row.note}</div>
             </div>
             <div className="ml-auto text-right">
               <div className="text-[10px] font-bold text-slate-800">{row.amount}</div>
-              <span className={`text-[8px] font-bold ${row.paid ? "text-brand-600" : "text-warning-600"}`}>
-                {row.paid ? "Lunas" : "Belum bayar"}
-              </span>
             </div>
           </div>
         ))}
@@ -194,7 +191,7 @@ function PortalMock() {
           <img src="/logo-icon.svg" alt="" className="h-4 w-4 rounded" />
           <span className="text-[9px] font-bold text-slate-700">Portal Orang Tua</span>
           <span className="ml-auto rounded-full bg-brand-50 px-1.5 py-0.5 text-[7px] font-bold text-brand-700">
-            wali@email.com
+            /ortu
           </span>
         </div>
         <div className="mt-2 rounded-lg bg-surface p-1.5">
@@ -221,47 +218,47 @@ function PortalMock() {
 const features: { icon: string; title: string; text: string; mock: ReactNode }[] = [
   {
     icon: "ti-calendar-event",
-    title: "Jadwal berulang otomatis",
-    text: "Atur jadwal mingguan sekali, untuk murid privat maupun kelas kelompok kecil. Sesi berikutnya dibuat otomatis.",
+    title: "Jadwal anti bentrok & berulang",
+    text: "Atur jadwal tetap mingguan sekali, untuk murid privat maupun kelas kelompok. Pertemuan otomatis dibuat, bentrok jam langsung terdeteksi, dan di HP tampil rapi per hari.",
     mock: <JadwalMock />,
   },
   {
     icon: "ti-user-check",
-    title: "Absensi sekali klik",
-    text: "Tandai hadir atau absen, lalu tentukan apakah sesi itu tetap ditagih. Jumlah pertemuan langsung terhitung.",
+    title: "Absensi langsung jadi tagihan",
+    text: "Klik Hadir atau Absen (Tagih/Gratis). Sesi otomatis selesai siap isi laporan, dan murid bertarif per sesi langsung masuk ke daftar Tagihan tanpa buat manual.",
     mock: <AbsensiMock />,
   },
   {
-    icon: "ti-receipt-2",
-    title: "Tagihan otomatis",
-    text: "Nominal dihitung dari sesi atau tarif bulanan, diatur per murid. Jatuh tempo dan status bayar terpantau.",
-    mock: <TagihanMock />,
+    icon: "ti-tag",
+    title: "Template tarif & patungan grup",
+    text: "Simpan tarif bulanan atau per sesi sekali saja, lalu pilih saat tambah siswa. Mendukung tarif per anak maupun patungan dibagi rata untuk kelas kelompok.",
+    mock: <TarifMock />,
   },
   {
     icon: "ti-file-invoice",
     title: "Invoice PDF & WhatsApp",
-    text: "Setiap tagihan bisa diunduh sebagai invoice atau dikirim ke orang tua lewat tautan WhatsApp.",
+    text: "Tagihan bulanan bisa di-generate sekaligus. Setiap tagihan punya tautan kirim WhatsApp siap pakai dan invoice atau kwitansi PDF terpisah.",
     mock: <InvoiceMock />,
   },
   {
     icon: "ti-report-analytics",
     title: "Laporan belajar",
-    text: "Catat materi, progres, PR, dan nilai. Bagikan ke orang tua saat sudah siap dibaca.",
+    text: "Catat materi, progres, PR, dan nilai dari sesi yang sudah selesai. Bagikan ke orang tua saat siap dibaca.",
     mock: <LaporanMock />,
   },
   {
     icon: "ti-device-mobile",
     title: "Portal orang tua",
-    text: "Orang tua cek tagihan dan laporan anak sendiri lewat halaman portal, tanpa perlu chat guru.",
+    text: "Orang tua cek tagihan, status bayar, jadwal, dan laporan anak sendiri lewat /ortu, tanpa perlu chat guru satu per satu.",
     mock: <PortalMock />,
   },
 ];
 
 const extras = [
-  "Privat & kelas kelompok kecil",
+  "Privat & kelas kelompok",
+  "Tampilan jadwal HP ala kalender harian",
   "Data murid terpisah per guru",
   "Riwayat perubahan data",
-  "Arsip siswa & kelas",
 ];
 
 export function Features() {

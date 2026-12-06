@@ -2,17 +2,17 @@ const pains = [
   {
     icon: "ti-notebook",
     title: "Rekap di buku dan Excel",
-    text: "Presensi dan pembayaran dicatat di tempat berbeda, lalu dijumlah manual tiap akhir bulan.",
+    text: "Presensi dan pembayaran dicatat di tempat berbeda, lalu dijumlah manual tiap akhir bulan. Tidak terlihat status per-mapel.",
   },
   {
     icon: "ti-messages",
     title: "Tagihan tenggelam di chat",
-    text: "Menagih lewat WhatsApp pribadi. Ada yang terlewat, ada yang lupa dicatat.",
+    text: "Menagih lewat WhatsApp pribadi. Ada yang terlewat, ada yang lupa dicatat, dan tidak ada kwitansi terpisah per pembayaran.",
   },
   {
     icon: "ti-help-circle",
     title: "Orang tua tanya terus",
-    text: "Jadwal, sisa tagihan, dan progres anak ditanyakan satu per satu ke guru.",
+    text: "Jadwal, sisa tagihan, dan progres anak ditanyakan satu per satu ke guru. Portal orang tua sudah hadir untuk mengatasi ini.",
   },
 ];
 

@@ -3,25 +3,25 @@ const menuGroups = [
     icon: "ti-layout-dashboard",
     title: "Rutinitas harian",
     items: "Home · Jadwal · Absensi",
-    text: "Buka hari ini, lihat sesi yang harus jalan, lalu absen selesai mengajar.",
+    text: "Buka hari ini, lihat agenda harian di HP atau pekan ini di desktop, lalu absen selesai mengajar.",
   },
   {
     icon: "ti-users",
     title: "Data belajar",
     items: "Siswa · Kelas · Laporan",
-    text: "Semua riwayat siswa, anggota kelas, dan laporan tersimpan di satu tempat.",
+    text: "Kelola murid privat, anggota kelas kelompok, kuota siswa, dan laporan belajar dalam satu tempat.",
   },
   {
     icon: "ti-receipt-2",
-    title: "Uang masuk",
-    items: "Tagihan & invoice",
-    text: "Tagihan terbentuk dari data sesi dan tarif, bukan dari hitungan ulang.",
+    title: "Tarif & tagihan",
+    items: "Tarif · Tagihan",
+    text: "Simpan template tarif per sesi atau bulanan. Tagihan terbentuk otomatis dari absensi dan jatuh tempo.",
   },
   {
     icon: "ti-user-circle",
     title: "Akun",
-    items: "Profil · Tarif default · Template WhatsApp",
-    text: "Atur tarif, jatuh tempo, dan petunjuk pembayaran sekali saja.",
+    items: "Profil · Pembayaran · Template WA",
+    text: "Atur petunjuk transfer, tanggal jatuh tempo default, dan template pesan WhatsApp sekali saja.",
   },
 ];
 
@@ -31,6 +31,7 @@ const menu = [
   { icon: "ti-chalkboard", label: "Kelas" },
   { icon: "ti-calendar-event", label: "Jadwal" },
   { icon: "ti-user-check", label: "Absensi" },
+  { icon: "ti-tag", label: "Tarif" },
   { icon: "ti-report-analytics", label: "Laporan" },
   { icon: "ti-receipt-2", label: "Tagihan" },
   { icon: "ti-user-circle", label: "Akun" },
@@ -169,7 +170,7 @@ export function ProductShowcase() {
               Menu yang mengikuti cara kerja les
             </h2>
             <p className="mt-3 text-balance text-slate-600">
-              Menu disusun mengikuti kerja harian: jadwal, absen, tagih, lapor.
+              Menu disusun mengikuti kerja harian: atur tarif, jadwalkan, absen, tagih, lapor.
             </p>
 
             <div className="mt-8 grid gap-4 sm:grid-cols-2">

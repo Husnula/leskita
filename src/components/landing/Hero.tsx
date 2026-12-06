@@ -31,8 +31,8 @@ export function Hero() {
           </h1>
 
           <p className="mx-auto mt-5 max-w-xl text-balance text-base leading-relaxed text-slate-600 md:text-lg lg:mx-0">
-            Jadwal, absensi, tagihan, dan laporan belajar murid privat Anda dalam satu dashboard.
-            Rekapnya otomatis, orang tua bisa cek sendiri kapan saja.
+            Jadwal, absensi, tarif, tagihan, dan laporan belajar murid privat Anda dalam satu dashboard.
+            Absen sesi langsung terhitung ke tagihan, orang tua bisa cek sendiri kapan saja.
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center lg:justify-start">
@@ -96,10 +96,10 @@ export function Hero() {
                 </div>
                 <div className="rounded-2xl border border-slate-100 bg-white p-3.5">
                   <div className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                    Belum dibayar
+                    Status tagihan
                   </div>
-                  <div className="mt-1 text-2xl font-extrabold text-slate-900">3</div>
-                  <div className="mt-0.5 text-[11px] font-medium text-warning-600">1 jatuh tempo besok</div>
+                  <div className="mt-1 text-2xl font-extrabold text-slate-900">2 Lunas</div>
+                  <div className="mt-0.5 text-[11px] font-medium text-success-600">1 Parsial</div>
                 </div>
               </div>
 
@@ -141,12 +141,12 @@ export function Hero() {
                 </div>
                 <i className="ti ti-arrow-right ml-auto" />
               </div>
-            </div>
-          </div>
 
-          <div className="absolute -bottom-4 -left-4 hidden rounded-2xl border border-slate-100 bg-white px-3.5 py-2.5 shadow-xl md:flex md:items-center md:gap-2">
-            <i className="ti ti-brand-whatsapp text-lg text-brand-600" />
-            <span className="text-xs font-semibold text-slate-700">Orang tua terima tagihan</span>
+              <div className="absolute -bottom-4 -left-4 hidden rounded-2xl border border-slate-100 bg-white px-3.5 py-2.5 shadow-xl md:flex md:items-center md:gap-2">
+                <i className="ti ti-brand-whatsapp text-lg text-brand-600" />
+                <span className="text-xs font-semibold text-slate-700">Orang tua terima tagihan</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>

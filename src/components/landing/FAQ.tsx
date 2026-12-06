@@ -8,24 +8,24 @@ export const faqs = [
     a: "Hubungi kami lewat WhatsApp. Kami siapkan akun Anda, lalu Anda masuk lewat halaman Masuk.",
   },
   {
-    q: "Apa yang terjadi setelah masa coba 7 hari habis?",
-    a: "Data Anda tetap tersimpan. Untuk menambah data baru, pilih paket yang sesuai.",
+    q: "Apa yang terjadi setelah masa coba 7 hari atau langganan habis?",
+    a: "Data Anda tetap tersimpan dan tetap bisa dilihat. Akun masuk ke mode baca saja sampai paket diaktifkan kembali lewat tim LesKita.",
   },
   {
-    q: "Apakah bisa untuk les kelompok?",
-    a: "Bisa. Selain murid privat, Anda bisa membuat kelas kelompok kecil, misalnya 2-3 murid, dengan tarif diatur per murid.",
+    q: "Apakah bisa untuk les kelompok dan tarif patungan?",
+    a: "Bisa. Anda dapat membuat kelas kelompok, lalu memilih tarif per anak atau patungan (nominal dibagi rata ke anggota aktif kelas).",
   },
   {
-    q: "Bagaimana orang tua memeriksa tagihan?",
-    a: "Orang tua membuka portal orang tua lalu memasukkan email wali yang terdaftar di data siswa. Tagihan dan laporan yang sudah dibagikan langsung tampil.",
+    q: "Apakah absensi langsung terhitung ke tagihan?",
+    a: "Ya. Untuk murid bertarif per sesi, menandai Hadir atau Absen (Tagih) langsung memperbarui tagihan bulan berjalan di menu Tagihan. Untuk murid bulanan, gunakan tombol Auto-Generate.",
+  },
+  {
+    q: "Bagaimana orang tua memeriksa tagihan dan laporan?",
+    a: "Orang tua membuka portal orang tua (/ortu) lalu memasukkan email wali yang terdaftar di data siswa. Tagihan dan laporan yang sudah dibagikan langsung tampil.",
   },
   {
     q: "Apakah data murid saya bercampur dengan guru lain?",
     a: "Tidak. Setiap guru punya ruang data sendiri, dan aturan akses di database membatasi siapa yang boleh membaca atau mengubah data.",
-  },
-  {
-    q: "Bisakah tagihan dikirim lewat WhatsApp?",
-    a: "Bisa. Setiap tagihan punya tautan WhatsApp berisi pesan siap kirim untuk orang tua, dan invoice-nya bisa diunduh sebagai PDF.",
   },
 ];
 

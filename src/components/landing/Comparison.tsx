@@ -7,8 +7,8 @@ const before = [
 ];
 
 const after = [
-  "Presensi tersimpan per sesi",
-  "Tagihan terbentuk dari sesi dan tarif",
+  "Presensi tersimpan per sesi & langsung masuk tagihan",
+  "Jadwal tetap otomatis & cegah bentrok jam",
   "Laporan tersimpan rapi per siswa",
   "Cari data dalam satu dashboard",
   "Rekap langsung dari data yang sama",

@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { WHATSAPP_URL } from "@/lib/constants";
 
@@ -14,7 +16,7 @@ export function FinalCTA() {
               Siap rapikan administrasi les Anda?
             </h2>
             <p className="mt-4 text-balance text-brand-100">
-              Coba seminggu gratis dengan beberapa siswa. Tanpa pindah aplikasi, tanpa rekap ulang.
+              Coba seminggu gratis dengan beberapa siswa. Tanpa pindah aplikasi, tanpa rekap ulang. Setiap mapel bisa dipilih mode bayar: ARREAR (di akhir) atau PREPAID (paket pertemuan).
             </p>
             <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
               <a

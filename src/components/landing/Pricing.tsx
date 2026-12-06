@@ -10,6 +10,7 @@ type PlanFeatures = {
   branding?: boolean;
   trial_days?: number;
   hidden?: boolean;
+  package?: boolean;
 };
 
 type Plan = {
@@ -115,18 +116,20 @@ export function Pricing() {
               const featureRows = isFree
                 ? [
                     `Maksimal ${plan.student_limit} siswa`,
-                    "Jadwal, absensi, dan tagihan",
+                    "Jadwal, absensi, dan tagihan per mapel",
+                    "Mode bayar: ARREAR atau PREPAID (paket)",
                     "Laporan belajar & portal orang tua",
                     `Aktif ${trialDays || 7} hari`,
                   ]
                 : [
                     `Maksimal ${plan.student_limit} siswa`,
-                    "Jadwal, absensi, dan tagihan",
+                    "Jadwal, absensi, dan tagihan per mapel",
                     "Invoice PDF & kirim via WhatsApp",
                     "Laporan belajar & portal orang tua",
                     "Aktif penuh selama berlangganan",
                     ...(plan.features?.whatsapp ? ["Pengingat WhatsApp otomatis"] : []),
                     ...(plan.features?.branding ? ["Custom branding"] : []),
+                    ...(plan.features?.package ? ["Paket pertemuan per mapel"] : []),
                   ];
 
               return (

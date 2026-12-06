@@ -9,7 +9,7 @@ export function SiteFooter() {
           <div className="max-w-xs">
             <img src="/logo-horizontal.svg" alt="LesKita" className="h-8 w-auto" />
             <p className="mt-4 text-sm leading-relaxed text-slate-600">
-              Aplikasi manajemen les privat: jadwal, absensi, tagihan, dan laporan belajar dalam satu dashboard.
+              Aplikasi manajemen les privat: jadwal, absensi, tarif, tagihan, dan laporan belajar dalam satu dashboard.
             </p>
           </div>
 
@@ -26,7 +26,7 @@ export function SiteFooter() {
               <div className="text-xs font-bold uppercase tracking-widest text-slate-600">Akses</div>
               <ul className="mt-3 space-y-2 text-sm font-medium text-slate-600">
                 <li><Link href="/login" className="hover:text-brand-700">Masuk guru</Link></li>
-                <li><Link href="/ortu" className="hover:text-brand-700">Portal orang tua</Link></li>
+                <li><Link href="/ortu" className="hover:text-brand-700">Portal orang tua (kode LK-)</Link></li>
               </ul>
             </div>
             <div>
