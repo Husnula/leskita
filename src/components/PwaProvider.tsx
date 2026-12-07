@@ -248,10 +248,12 @@ export function PwaInstallButton({
       type="button"
       onClick={ctx.triggerInstall}
       title="Pasang aplikasi LesKita"
-      className={`inline-flex items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100 transition-colors ${className}`}
+      aria-label="Pasang aplikasi LesKita"
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-brand-200 bg-brand-50 px-2 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100 transition-colors sm:px-3 ${className}`}
     >
       <i className="ti ti-download text-base" />
-      <span>{label}</span>
+      {/* Teks disembunyikan di mobile: header hanya menampilkan ikon agar tidak meluber */}
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 }
