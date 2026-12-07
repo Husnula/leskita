@@ -110,8 +110,10 @@ function validateBody(body: Record<string, unknown>, subjects: SubjectPayload[],
   if (academicError) return academicError;
   const subjectError = validateStudentSubjects(subjects);
   if (subjectError) return subjectError;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.parent_email ?? "").trim().toLowerCase())) {
-    return "Email wali tidak valid.";
+  // Email wali opsional: cukup divalidasi saat diisi. Portal ortu memakai kode akses, bukan email.
+  const parentEmail = String(body.parent_email ?? "").trim().toLowerCase();
+  if (parentEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail)) {
+    return "Format email wali tidak valid.";
   }
   return null;
 }

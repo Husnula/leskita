@@ -206,7 +206,7 @@ export default function StudentsPage() {
     if (academicError) return academicError;
     const subjectError = validateStudentSubjects(subjects as StudentSubjectInput[]);
     if (subjectError) return subjectError;
-    if (!isEmail(formData.parent_email)) return "Email wali tidak valid.";
+    if (formData.parent_email.trim() && !isEmail(formData.parent_email.trim())) return "Format email wali tidak valid.";
     if (!isPhone(formData.phone)) return "No HP harus format 08... (8-15 digit).";
     if (Number(formData.discount_amount) < 0) return "Potongan tidak boleh negatif.";
     return null;
@@ -556,7 +556,7 @@ export default function StudentsPage() {
                 </div>
                 <div className="md:col-span-2 mt-2 pt-2 border-t border-slate-100"><h4 className="text-sm font-bold text-slate-800 mb-4">Informasi Kontak Orang Tua/Wali</h4></div>
                 <FormField label="Nama Orang Tua / Wali" required><input type="text" name="parent_name" value={formData.parent_name} onChange={handleInputChange} required className={inputClass} placeholder="Bp. Susanto" /></FormField>
-                <FormField label="Email Wali" required><input type="email" name="parent_email" value={formData.parent_email} onChange={handleInputChange} required className={inputClass} placeholder="susanto@example.com" /></FormField>
+                <FormField label="Email Wali (opsional)"><input type="email" name="parent_email" value={formData.parent_email} onChange={handleInputChange} className={inputClass} placeholder="susanto@example.com" /></FormField>
                 <div className="md:col-span-2"><FormField label="No. HP / WA Wali"><input type="tel" name="phone" value={formData.phone} onChange={handleInputChange} className={`${inputClass} md:w-1/2`} placeholder="081234567890" /></FormField></div>
               </div>
               <div className="flex justify-end gap-3 px-6 py-5 border-t border-slate-100 bg-slate-50/50 shrink-0">
